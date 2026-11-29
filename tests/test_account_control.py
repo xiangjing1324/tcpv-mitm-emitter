@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import os
+import json
+import shutil
+import subprocess
 from pathlib import Path
 import unittest
 from unittest import mock
@@ -52,6 +55,50 @@ class _ControlRuntime:
 
 
 class AccountControlTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
+    def test_live_metadata_changes_the_actual_button_tooltip(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        script = r'''
+const document = {createElement(tag) { return {
+  tag, children: [], append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); }, addEventListener() {},
+}; }};
+const state = {accountControl: {busy: new Set()}};
+const accountControlReason = reason => String(reason);
+const submitAccountControl = () => {};
+'''+source[start:end]+r'''
+const render = (crc, size, generation) => accountControlChannelNode("test", "gcloud", {
+  ready: true, online: true, reason: "ready",
+}, [{key: "v_tl", resource_name: "mrpcs_i_v_tl.data", report_code: "0x010a0057", resources: [{
+  resource_name: "mrpcs_i_v_tl.data", archive_crc32: crc, archive_length: size,
+  generation, file_verified: true, archive_sha256: "f".repeat(64),
+  opaque_b: "0x00000689", opaque_b_source: "natural_0057",
+}]}]).children[1].children[0];
+const first = render("0x11111111", 100, 1);
+const second = render("0x22222222", 200, 2);
+if (first.textContent !== "v_tl" || second.disabled || !second.title.includes("真实0057")) process.exit(2);
+process.stdout.write(JSON.stringify({first: first.title, second: second.title}));
+'''
+        result = subprocess.run([shutil.which("node"), "-e", script], check=True, capture_output=True, text=True)
+        titles = json.loads(result.stdout)
+        self.assertIn("CRC=0x11111111", titles["first"])
+        self.assertIn("100B", titles["first"])
+        self.assertIn("CRC=0x22222222", titles["second"])
+        self.assertIn("200B", titles["second"])
+        self.assertIn("更新代次=2", titles["second"])
+
+    def test_button_tooltip_uses_live_resource_metadata(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        channel = source[start:end]
+        for field in ("profile.resources", "resource.archive_crc32", "resource.archive_length",
+                      "resource.opaque_b_source", "resource.generation", "resource.archive_sha256"):
+            self.assertIn(field, channel)
+        self.assertIn("尚无完整文件缓存", channel)
+
     def test_runtime_forwards_only_to_injected_provider(self) -> None:
         provider = mock.Mock()
         provider.snapshot.return_value = {"accounts": []}

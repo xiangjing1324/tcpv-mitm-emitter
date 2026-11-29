@@ -22284,6 +22284,13 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles)
     const blockedReason = profileReady ? "" : accountControlReason(profileState?.reason || channel.reason);
     button.title = [
       `${String(profile?.resource_name || key)} · ${String(profile?.report_code || "")}`,
+      ...(Array.isArray(profile?.resources) ? profile.resources : []).map(resource => [
+        `${String(resource.resource_name || key)} CRC=${String(resource.archive_crc32 || "未知")}`,
+        Number(resource.archive_length) > 0 ? `${Number(resource.archive_length)}B` : "长度未观察",
+        `字段B=${String(resource.opaque_b || "未知")} (${resource.opaque_b_source === "natural_0057" ? "真实0057" : "静态回退"})`,
+        `更新代次=${Number(resource.generation || 0)}`,
+        resource.file_verified ? `文件已校验 SHA256=${String(resource.archive_sha256 || "")}` : "尚无完整文件缓存",
+      ].join(" · ")),
       blockedReason,
     ].filter(Boolean).join(" · ");
     const busyKey = `${identity}|${channelKey}`;
@@ -22417,8 +22424,12 @@ async function submitAccountControl(identity, channel, profile, channelState) {
       result = await waitForAccountControlResult(channel, identity, String(result.request_id));
     }
     const ok = result?.success === true && String(result?.status || "") === "delivered";
+    const metadataReceipt = ok ? [
+      result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
+      Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
+    ].filter(Boolean).join(" · ") : "";
     setAccountControlMessage(
-      `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${profile}：${accountControlReason(result?.reason || result?.status)}`,
+      `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${profile}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}`,
       ok ? "success" : "error",
     );
   } catch (error) {
