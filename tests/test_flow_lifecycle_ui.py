@@ -142,13 +142,15 @@ function gcloudReadableTypeName(value) { return String(value || ""); }
             with self.subTest(summary=summary):
                 self.assertTrue(self.evaluate_visibility(summary))
 
-    def test_verified_17500_numeric_chat_and_heartbeat_events_are_filtered(self) -> None:
+    def test_verified_17500_numeric_chat_heartbeat_and_network_events_are_filtered(self) -> None:
         cases = (
             ("GCloudWorldChatEvent", "observed_plaintext"),
             ("GCloudPlayerLabelChatEvent", "observed_plaintext"),
             ("GCloudGoodsExchangeChatEvent", "observed_plaintext"),
             ("GCloudHeartbeatReq", "correlated"),
             ("GCloudHeartbeatRes", "correlated"),
+            ("GCloudNetworkStatusReq", "correlated"),
+            ("GCloudNetworkStatusRes", "correlated"),
         )
         for command, confidence in cases:
             with self.subTest(command=command):

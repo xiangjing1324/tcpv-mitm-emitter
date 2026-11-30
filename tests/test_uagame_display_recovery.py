@@ -309,6 +309,37 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
         )
         self.assertEqual(result["values"][-1]["confidence"], "observed_plaintext")
 
+    def test_all_observed_17500_startup_ids_have_historical_row_names(self) -> None:
+        message_ids = (
+            0x60BB2D, 0x664D7F, 0x5A6147, 0x5269CA, 0x19C34D, 0x457C67,
+            0x31A264, 0x15C176, 0x0F78F3, 0x2B4AC4, 0x3EB102, 0x36F0FD,
+            0x1B53A6, 0x4B9AA5, 0x12B600, 0x1BCFDD, 0x5CF96A, 0x5F728E,
+            0x54ECC0, 0x2C0072, 0x10850E, 0x41109B, 0x37160B, 0x06260D,
+            0x684E02, 0x68552B, 0x08114B, 0x081874, 0x4D1468, 0x4D1B91,
+            0x40BEC0, 0x40C5E9, 0x55A598, 0x55ACC1, 0x6E0B55, 0x6E127E,
+            0x4AF354, 0x4AFA7D, 0x51C621, 0x51CD4A, 0x09BDF0, 0x09C519,
+            0x34F11F, 0x34F848, 0x0BF510, 0x0BFC39, 0x2727C3, 0x272EEC,
+            0x4AAE88, 0x4AB5B1, 0x255B1B, 0x256244, 0x6BF961, 0x6C008A,
+            0x09805D, 0x098786, 0x18F71F, 0x18FE48, 0x58AC47, 0x58B370,
+            0x00D1D3, 0x00D8FC, 0x30DAA8, 0x30E1D1, 0x614233, 0x61495C,
+            0x43A773, 0x43AE9C, 0x57F8DE, 0x580007, 0x02B6C1, 0x02BDEA,
+            0x2258B2, 0x225FDB, 0x18CD43, 0x18D46C, 0x4E3A68, 0x4E4191,
+            0x488AEF, 0x489218, 0x27968B, 0x279DB4,
+        )
+        cases = []
+        for message_id in message_ids:
+            current = event(b"numeric payload", port=17500)
+            current["summary"] += (
+                f" gcloud_schema=pubgm_numeric_v1 gcloud_message_id=0x{message_id:x}"
+            )
+            cases.append(current)
+        result = self.run_js(cases, """
+console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,null,ev.summary))}));
+""")
+        self.assertEqual(len(message_ids), 82)
+        self.assertTrue(all(row and row["commandName"].startswith("GCloud") for row in result["values"]))
+        self.assertTrue(all(row["confidence"] != "unknown" for row in result["values"]))
+
     def test_already_extracted_uagame_body_is_never_stripped_again(self) -> None:
         body = bytearray(41)
         body[:4] = bytes.fromhex("00000001")

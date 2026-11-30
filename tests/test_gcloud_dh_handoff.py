@@ -265,6 +265,9 @@ process.stdout.write(JSON.stringify({{
   screenRatio: gcloudCommandDisplay('GCloudScreenRatioConfigRes'),
   controlLayout: gcloudCommandDisplay('GCloudControlLayoutConfigRes'),
   gyro: gcloudCommandDisplay('GCloudGyroscopeSensitivityConfigRes'),
+  store: gcloudCommandDisplay('GCloudFeaturedStoreCatalogRes'),
+  genericBlock: gcloudCommandDisplay('GCloudConfigBlock01Req'),
+  asset: gcloudCommandDisplay('GCloudWeaponAssetPathPush'),
 }}));
 """
         completed = subprocess.run(
@@ -329,6 +332,18 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(
             rendered["gyro"],
             "陀螺仪灵敏度配置响应 · GCloudGyroscopeSensitivityConfigRes",
+        )
+        self.assertEqual(
+            rendered["store"],
+            "限时商店皮肤目录响应 · GCloudFeaturedStoreCatalogRes",
+        )
+        self.assertEqual(
+            rendered["genericBlock"],
+            "配置块 01 请求 · GCloudConfigBlock01Req",
+        )
+        self.assertEqual(
+            rendered["asset"],
+            "武器资源路径同步 · GCloudWeaponAssetPathPush",
         )
 
     def test_frontend_promotes_producer_business_strings(self) -> None:
