@@ -104,7 +104,7 @@ def test_0057_recursive_child_renderer_executes_and_keeps_string_rows(tmp_path: 
             "children": [
                 {
                     "status": "verified",
-                    "name": "file-config-sync",
+                    "name": "响应反馈/状态",
                     "carrier": "direct",
                     "stage": "decrypted",
                     "actualLen": 22,
@@ -141,7 +141,7 @@ renderTssRecursiveTree(tree, container);
 const text = [];
 collectText(container, text);
 const joined = text.join('\\n');
-if (!joined.includes('file-config-sync')) throw new Error('missing 0057 child name');
+if (!joined.includes('响应反馈/状态')) throw new Error('missing 0057 child name');
 if (!joined.includes('report=0x010a0057')) throw new Error('missing 0057 report code');
 if (!joined.includes('CRC32 匹配')) throw new Error('missing verified CRC line');
 if (!joined.includes('hello-0057')) throw new Error('candidate string row was not appended');

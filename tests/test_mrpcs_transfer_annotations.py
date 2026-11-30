@@ -264,6 +264,73 @@ console.log(JSON.stringify({{ ok: true, crc: decrypted.actualCrc >>> 0 }}));
     assert result == {"ok": True, "crc": zlib.crc32(plain) & 0xFFFFFFFF}
 
 
+def test_live_0008_family0_envelope_decrypts_to_0057_with_crc_proof(
+    tmp_path: Path,
+) -> None:
+    source = APP_JS.read_text(encoding="utf-8")
+    functions = "\n\n".join(
+        _extract_function(source, name)
+        for name in (
+            "isLikelyTssReportCode",
+            "detectTssReport",
+            "tssSlotRaw",
+            "tssFamily0Decrypt",
+            "tssCrc32",
+            "parseTssEncryptedEnvelope",
+            "decryptTssEncryptedEnvelope",
+            "decryptDisplayableTssEnvelope",
+        )
+    )
+    record = bytes.fromhex(
+        "000000010032010a00080000000000000000000000027230c2630016"
+        "641649daacfb526d1e29ef45f77bc01d96454b9d8eff"
+    )
+    expected_plain = bytes.fromhex(
+        "000000010016010a0057000000000000000000000000"
+    )
+    bad_crc = bytearray(record)
+    bad_crc[22] ^= 1
+    program = f"""
+function readBe16(bytes, offset) {{
+  if (!Array.isArray(bytes) || offset < 0 || offset + 1 >= bytes.length) return NaN;
+  return ((Number(bytes[offset]) << 8) | Number(bytes[offset + 1])) >>> 0;
+}}
+function readBe32(bytes, offset) {{
+  if (!Array.isArray(bytes) || offset < 0 || offset + 3 >= bytes.length) return NaN;
+  return (((Number(bytes[offset]) * 0x1000000) + (Number(bytes[offset + 1]) << 16) +
+    (Number(bytes[offset + 2]) << 8) + Number(bytes[offset + 3])) >>> 0);
+}}
+function formatHexValue(value, width) {{ return '0x' + (Number(value) >>> 0).toString(16).padStart(Number(width || 0), '0'); }}
+const TSS_CRYPTO_KEY_LABELS = ['CHAGQX', 'Q_VA[\\\\R', 'SYSZZ', ']P@XQA', 'CE]AQ', '[TK', 'QDF\\\\', 'D^GP\\\\', 'CA@Z@P', 'WIX_83qpt'];
+const TSS_FAMILY0_KEY_XOR = [0x8a, 0xe6, 0x9b, 0xf3, 0xc1, 0x7d, 0x40, 0x25];
+const tssFamily0TableCache = new Map();
+let tssCrc32TableCache = null;
+function tssFamily1Decrypt() {{ throw new Error('unexpected family1'); }}
+function tssFamily2Decrypt() {{ throw new Error('unexpected family2'); }}
+{functions}
+const record = {json.dumps(list(record))};
+const expectedPlain = {json.dumps(list(expected_plain))};
+const parsed = parseTssEncryptedEnvelope(record);
+if (!parsed || !parsed.valid || parsed.report !== 0x010a0008) throw new Error('0008 envelope was not parsed');
+if (parsed.family !== 0 || parsed.slot !== 2 || parsed.cipherLength !== 22) throw new Error('0008 crypto header mismatch');
+const decrypted = decryptDisplayableTssEnvelope(record);
+if (!decrypted || !decrypted.supported || !decrypted.crcMatch) throw new Error('0008 CRC did not verify');
+if (decrypted.actualCrc !== 0x7230c263) throw new Error('0008 CRC value mismatch');
+if (!decrypted.innerRoot || decrypted.innerRoot.value !== 0x010a0057 || decrypted.innerRoot.offset !== 6) throw new Error('0008 inner 0057 missing');
+if (JSON.stringify(decrypted.plain) !== JSON.stringify(expectedPlain)) throw new Error('0008 plaintext mismatch');
+const failed = decryptDisplayableTssEnvelope({json.dumps(list(bad_crc))});
+if (!failed || !failed.supported || failed.crcMatch || failed.innerRoot !== null) throw new Error('0008 CRC failure was hidden or promoted');
+console.log(JSON.stringify({{ family: decrypted.familyName, slot: decrypted.slot, crc: decrypted.actualCrc >>> 0, report: decrypted.innerRoot.value >>> 0 }}));
+"""
+    result = _run_node_harness(tmp_path, "live-0008-family0.js", program)
+    assert result == {
+        "family": "family0_gene",
+        "slot": 2,
+        "crc": 0x7230C263,
+        "report": 0x010A0057,
+    }
+
+
 def test_live_retagged_0037_family1_decrypts_third_layer_mrpcs_reference(
     tmp_path: Path,
 ) -> None:
@@ -791,12 +858,12 @@ def test_mrpcs_candidate_gate_covers_login_and_security_families(
     program = f"""
 const MRPCS_OBSERVATION_MAX_EVENT_BYTES = 128 * 1024;
 const MRPCS_REFERENCE_EVENT_CLASSES = new Set([
-  'account_login', 'ace_antidata', 'ace_ack', 'ace_light', 'ace_other', 'cstss_all',
+  'account_login', 'ace_antidata', 'ace_ack', 'ace_light', 'ace_report', 'ace_other', 'cstss_all',
 ]);
 function gcloudEventClass(ev) {{ return ev.eventClass; }}
 function isMrpcsGcloudResourceCandidate(ev) {{ return ev.mrpcsResourceCandidate === true; }}
 {function}
-for (const eventClass of ['account_login', 'ace_transfer', 'ace_antidata', 'ace_ack', 'ace_light', 'ace_other', 'cstss_all']) {{
+for (const eventClass of ['account_login', 'ace_transfer', 'ace_antidata', 'ace_ack', 'ace_light', 'ace_report', 'ace_other', 'cstss_all']) {{
   if (!isMrpcsObservationCandidate({{ eventClass, len: 700 }})) throw new Error('candidate class rejected: ' + eventClass);
 }}
 for (const eventClass of ['gcloud_heartbeat', 'gcloud_network', 'tgcp_control', 'other']) {{

@@ -67,7 +67,7 @@ def js_runtime() -> str:
     return "\n".join([
         "const state = {events: [], flows: [], flowId: ''};",
         "const MRPCS_OBSERVATION_MAX_EVENT_BYTES = 128 * 1024;",
-        "const MRPCS_REFERENCE_EVENT_CLASSES = new Set(['account_login','ace_antidata','ace_ack','ace_light','ace_other','cstss_all']);",
+        "const MRPCS_REFERENCE_EVENT_CLASSES = new Set(['account_login','ace_antidata','ace_ack','ace_light','ace_report','ace_other','cstss_all']);",
         functions, *maps,
         "function getCurrentFlowMeta() { return null; }",
     ])
@@ -343,6 +343,60 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
         self.assertEqual(len(message_ids), 101)
         self.assertTrue(all(row and row["commandName"].startswith("GCloud") for row in result["values"]))
         self.assertTrue(all(row["confidence"] != "unknown" for row in result["values"]))
+
+    def test_37160b_uses_dynamic_ace_report_record_and_deep_node_view(self) -> None:
+        records = [
+            bytes.fromhex("000000010016010a002700000000000000000000000c"),
+            bytes.fromhex("000000010016010a0057000000000000000000000000"),
+            bytes.fromhex(
+                "000000010032010a00080000000000000000000000027230c2630016"
+                "641649daacfb526d1e29ef45f77bc01d96454b9d8eff"
+            ),
+        ]
+        cases = []
+        for record in records:
+            body = field(2, len(record)) + field(1, record)
+            current = event(numeric_message := field(2, body) + field(1, field(1, 0x37160B) + field(2, 0)), port=17500)
+            current["summary"] += (
+                " gcloud_schema=pubgm_numeric_v1"
+                " gcloud_message_id=0x37160b"
+                " gcloud_type=GCloudAceReportPush"
+                " gcloud_type_source=numeric"
+                " gcloud_type_confidence=observed_content"
+            )
+            self.assertEqual(len(numeric_message), current["len"])
+            cases.append(current)
+
+        result = self.run_js(cases, """
+const values = events.map(ev => {
+  const info = analyzeGcloudEvent(ev, ev.summary);
+  return {
+    kind: info && info.kind,
+    commandName: info && info.ace && info.ace.commandName,
+    commandKind: info && info.ace && info.ace.kind,
+    rootReport: info && info.ace && info.ace.carrier.rootReport,
+    payloadLength: info && info.ace && info.ace.carrier.payload.length,
+    meaning: info && info.ace && info.ace.meaning,
+    deepKind: gcloudSecurityDeepPanelKind(ev, ev.summary),
+  };
+});
+console.log(JSON.stringify({values}));
+""")
+        self.assertEqual(
+            [row["rootReport"] for row in result["values"]],
+            [0x010A0027, 0x010A0057, 0x010A0008],
+        )
+        self.assertEqual(
+            [row["payloadLength"] for row in result["values"]],
+            [22, 22, 50],
+        )
+        for row in result["values"]:
+            self.assertEqual(row["kind"], "ace")
+            self.assertEqual(row["commandName"], "GCloudAceReportPush")
+            self.assertEqual(row["commandKind"], "ace_report")
+            self.assertEqual(row["deepKind"], "ace_report")
+        self.assertEqual(result["values"][0]["meaning"], "响应反馈/状态字段（结合前序请求解释）")
+        self.assertEqual(result["values"][2]["meaning"], "TSS 内层加密响应封套")
 
     def test_already_extracted_uagame_body_is_never_stripped_again(self) -> None:
         body = bytearray(41)

@@ -144,6 +144,7 @@ const MRPCS_REFERENCE_EVENT_CLASSES = new Set([
   "ace_antidata",
   "ace_ack",
   "ace_light",
+  "ace_report",
   "ace_other",
   "cstss_all",
 ]);
@@ -5918,7 +5919,7 @@ const GCLOUD_COMMAND_FULL_LABELS = new Map([
   ["GCloudPlayerAvatarProfilePush", "玩家头像资料同步"],
   ["GCloudPostLoginSwitchStatePush", "登录后功能开关同步"],
   ["GCloudPostLoginItemStatePush", "登录后条目状态同步"],
-  ["GCloudAceReport0008Push", "ACE 0008 数据推送"],
+  ["GCloudAceReportPush", "ACE 报告推送"],
   ["GCloudWeaponAssetPathPush", "武器资源路径同步"],
   ["GCloudClientCharsetCapabilityReq", "客户端字符集能力请求"],
   ["GCloudClientCharsetCapabilityRes", "客户端字符集能力响应"],
@@ -8692,7 +8693,7 @@ const GCLOUD_17500_NUMERIC_COMMANDS = new Map([
   [0x2c0072, { commandName: "GCloudPlayerAvatarProfilePush", focus: "player_avatar_profile", confidence: "observed_content" }],
   [0x10850e, { commandName: "GCloudPostLoginSwitchStatePush", focus: "post_login_switch_state", confidence: "observed_shape" }],
   [0x41109b, { commandName: "GCloudPostLoginItemStatePush", focus: "post_login_item_state", confidence: "observed_shape" }],
-  [0x37160b, { commandName: "GCloudAceReport0008Push", focus: "ace_report_0008", confidence: "observed_content" }],
+  [0x37160b, { commandName: "GCloudAceReportPush", focus: "ace_report_push", confidence: "observed_content" }],
   [0x06260d, { commandName: "GCloudWeaponAssetPathPush", focus: "weapon_asset_path", confidence: "observed_content" }],
   [0x684e02, { commandName: "GCloudClientCharsetCapabilityReq", focus: "client_charset_capability_req", confidence: "correlated_content_pair" }],
   [0x68552b, { commandName: "GCloudClientCharsetCapabilityRes", focus: "client_charset_capability_res", confidence: "observed_content_family" }],
@@ -8843,6 +8844,7 @@ function gcloudNumericCommandInfo(ev, proto = null, summaryText = "") {
 
 function gcloudAceCommandKind(commandName) {
   const name = String(commandName || "");
+  if (/^GCloudAceReportPush$/i.test(name)) return "ace_report";
   if (/^CSAceSendAntiDataNtf/i.test(name)) return "ace_antidata";
   if (/^CSAceAntiDataAck/i.test(name)) return "ace_ack";
   if (/^CSAceSendLightFeatureDataNtf/i.test(name)) return "ace_light";
@@ -8856,6 +8858,7 @@ function gcloudTssCommandKind(commandName) {
 }
 
 function gcloudAceCommandLabel(kind) {
+  if (kind === "ace_report") return "ACE 报告推送";
   if (kind === "ace_antidata") return "ACE 反作弊数据上报";
   if (kind === "ace_ack") return "ACE 反作弊数据确认";
   if (kind === "ace_light") return "ACE 轻量特征上报";
@@ -8870,6 +8873,7 @@ function gcloudAceReportMeaning(reportCode) {
   if (report === 0x010a0009) return "TSS 内层加密控制封套";
   if (report === 0x010a0013) return "明文 TLV 文本记录";
   if (report === 0x010a0021) return "控制/反馈记录";
+  if ([0x010a0024, 0x010a0027, 0x010a0044, 0x010a0057].includes(report)) return "响应反馈/状态字段（结合前序请求解释）";
   if (report === 0x010a0056) return "同步文件保存请求";
   if ([0x0112235f, 0x01122362].includes(report)) return "设备型号/系统版本画像";
   if ((report & 0xffffff00) === 0x01122300) return `动态 metadata/state family · subtype=0x${(report & 0xff).toString(16).padStart(2, "0")}`;
@@ -9139,6 +9143,8 @@ function analyzeGcloudAceCommand(ev, proto, protoBytes, commandName) {
     ? "客户端主动重型/事件型反作弊上报；启动阶段密集，之后低频刷新。"
     : kind === "ace_light"
       ? "客户端轻量周期特征上报；当前样本以约15秒周期持续发送。"
+      : kind === "ace_report"
+        ? "服务端下发的 ACE/TSS 报告记录；具体类型按本包内层 ReportCode 动态展示。"
       : kind === "ace_transfer"
         ? "服务端下行 transfer/回执/触发候选；只按近邻时序标注，不命名为已确认 ACK。"
         : "ACE security channel command。";
@@ -12326,6 +12332,9 @@ function reportName(reportCode) {
     0x010a001b: "container",
     0x010a0011: "server-acknowledged-request",
     0x010a0010: "0011-ack",
+    0x010a0027: "响应反馈/状态",
+    0x010a0044: "短响应/状态",
+    0x010a0057: "响应反馈/状态",
     0x0102000a: "leaf",
   };
   if (names[value]) return names[value];
@@ -12820,11 +12829,11 @@ const TSS_RECURSE_REPORT_NAMES = {
   0x0102000a: "typed-leaf",
   0x010a0011: "request-child",
   0x010a0010: "ack-response",
-  0x010a0027: "ack",
-  0x010a0044: "short-response",
+  0x010a0027: "响应反馈/状态",
+  0x010a0044: "短响应/状态",
   0x010a0037: "report-0037",
   0x010a0056: "report-0056",
-  0x010a0057: "file-config-sync",
+  0x010a0057: "响应反馈/状态",
   0x010a005f: "sync-status",
   0x010a0053: "control-status",
 };
@@ -16987,7 +16996,7 @@ function gcloudSecurityDeepPanelKind(ev, summaryText = "") {
   // The compact GCloud view intentionally hides the old validation/evidence
   // wall.  Only the packet families whose useful content lives inside an ACE
   // carrier get the recursive child/reportcode view.
-  return ["ace_antidata", "ace_light", "ace_transfer"].includes(kind) ? kind : "";
+  return ["ace_antidata", "ace_light", "ace_transfer", "ace_report"].includes(kind) ? kind : "";
 }
 
 function gcloudSecurityDeepPanelTitle(info, securityCommand) {
@@ -16995,6 +17004,7 @@ function gcloudSecurityDeepPanelTitle(info, securityCommand) {
   if (kind === "ace_antidata") return "AntiData 二层/三层解析";
   if (kind === "ace_light") return "轻量特征子节点 / ReportCode";
   if (kind === "ace_transfer") return "AntiData Transfer 二层解析";
+  if (kind === "ace_report") return "ACE 报告节点解析";
   return info && info.kind === "tss" ? "TSS 二层/三层解析" : "ACE 二层解析";
 }
 

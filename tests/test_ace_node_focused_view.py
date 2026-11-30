@@ -207,7 +207,7 @@ console.log(JSON.stringify({cards: 3, recursive: recursive.length}));
 
     def test_gcloud_body_suppresses_duplicates_and_keeps_one_collapsed_byte_source(self) -> None:
         result = self.run_js(r"""
-for (const [kind, commandKind] of [['ace', 'ace_antidata'], ['ace', 'ace_light'], ['ace', 'ace_transfer'], ['tss', 'ace_antidata']]) {
+for (const [kind, commandKind] of [['ace', 'ace_antidata'], ['ace', 'ace_light'], ['ace', 'ace_transfer'], ['ace', 'ace_report'], ['tss', 'ace_antidata']]) {
   const ev = fixture(kind, undefined, undefined, commandKind);
   const body = buildEventBody(ev, false);
   assert(nodes(body, 'gcloud-ace-deep').length === 1, commandKind + ' missing deep panel');
@@ -224,9 +224,9 @@ const directBody = buildEventBody(direct, false);
 assert(nodes(directBody, 'tss-recursive-tree').length === 1 && text(directBody).includes('standalone-gcloud-node'), 'standalone GCloud tree content disappeared');
 assert(!nodes(directBody, 'fixture-gcloud-panel').length && !nodes(directBody, 'fixture-readable-summary').length, 'standalone GCloud tree retained duplicate outer panel');
 assert(nodes(directBody, 'packet-byte-panel').length === 1, 'standalone GCloud tree lost byte picker');
-console.log(JSON.stringify({families: 4, standalone: true}));
+console.log(JSON.stringify({families: 5, standalone: true}));
 """)
-        self.assertEqual(result, {"families": 4, "standalone": True})
+        self.assertEqual(result, {"families": 5, "standalone": True})
 
     def test_missing_root_keeps_opaque_child_and_missing_deep_panel_falls_back(self) -> None:
         result = self.run_js(r"""

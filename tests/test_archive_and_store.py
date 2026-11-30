@@ -327,13 +327,14 @@ class ArchiveAndStoreTests(unittest.TestCase):
         )
         self.assertIn("function gcloudSecurityDeepPanelKind(ev, summaryText = \"\")", app_js)
         self.assertIn(
-            '["ace_antidata", "ace_light", "ace_transfer"].includes(kind)',
+            '["ace_antidata", "ace_light", "ace_transfer", "ace_report"].includes(kind)',
             app_js,
         )
         self.assertIn("buildGcloudAceCarrierDeepPanel(ev, summaryText,", app_js)
         self.assertIn("buildGcloudBytesPanel(ev, summaryText)", app_js)
         self.assertIn('return "AntiData 二层/三层解析";', app_js)
         self.assertIn('return "轻量特征子节点 / ReportCode";', app_js)
+        self.assertIn('return "ACE 报告节点解析";', app_js)
         self.assertIn('return "AntiData 三层解密结果";', app_js)
         self.assertIn("if (summaryText && !isGcloud)", app_js)
 
