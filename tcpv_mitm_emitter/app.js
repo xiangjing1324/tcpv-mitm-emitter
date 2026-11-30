@@ -351,11 +351,6 @@ function installPreviewSummaryStyles() {
       line-height: 1.35;
       white-space: nowrap;
     }
-    .summary-request-replay-increment {
-      border-color: color-mix(in srgb, #f59e0b 60%, var(--line));
-      background: color-mix(in srgb, #f59e0b 13%, var(--panel));
-      color: color-mix(in srgb, var(--text) 84%, #fbbf24);
-    }
     details.event-replay-receipt-current {
       outline: 2px solid color-mix(in srgb, #22c55e 72%, var(--line));
       outline-offset: 2px;
@@ -18984,19 +18979,16 @@ function cs2NativeCompletionEvidence(ev, reportCounts, constructor) {
 
 function gcloudRequestReplayEvidence(ev, summaryText) {
   const summary = String(summaryText || ev?.summary || "");
-  if (!/(?:^|\s)constructor_role=request_replay(?=\s|$)/.test(summary)) return null;
+  if (!/(?:^|\s)constructor_role=next_light_replace(?=\s|$)/.test(summary)) return null;
   if (!/(?:^|\s)backend_roundtrip_verified=1(?=\s|$)/.test(summary)) return null;
-  const mode = String(
-    /(?:^|\s)request_replay_mode=(exact|increment)(?=\s|$)/.exec(summary)?.[1] || ""
-  );
   const source = String(
-    /(?:^|\s)request_replay_source_sequence=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""
+    /(?:^|\s)request_replace_source_sequence=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""
   ).toLowerCase();
   const sequence = String(
-    /(?:^|\s)request_replay_sequence=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""
+    /(?:^|\s)request_replace_light_sequence=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""
   ).toLowerCase();
-  if (!mode || !source || !sequence) return null;
-  return {mode, sourceSequence: source, sequence};
+  if (!source || !sequence) return null;
+  return {sourceSequence: source, sequence};
 }
 
 function syncGcloudRequestReplayBadge(summaryNode, ev, summaryText) {
@@ -19008,12 +19000,9 @@ function syncGcloudRequestReplayBadge(summaryNode, ev, summaryText) {
     return;
   }
   const badge = existing || document.createElement("span");
-  badge.className = `summary-request-replay-badge${
-    replay.mode === "increment" ? " summary-request-replay-increment" : ""
-  }`;
-  const action = replay.mode === "increment" ? "序号+1" : "原序号重发";
-  badge.textContent = `手动追加 · ${action} · ${replay.sourceSequence} → ${replay.sequence}`;
-  badge.title = `该报文由控制面板追加；后端已完成解密、重新加密和回解密校验。源序号 ${replay.sourceSequence}，实际序号 ${replay.sequence}。`;
+  badge.className = "summary-request-replay-badge";
+  badge.textContent = `轻量内容已替换 · 请求 ${replay.sourceSequence} → 轻量 ${replay.sequence}`;
+  badge.title = `下一个轻量上报的解密内容已完整替换为复制的请求内容，并完成重封与回解校验。请求序号 ${replay.sourceSequence}，轻量上报序号 ${replay.sequence}。`;
   badge.setAttribute("aria-label", badge.title);
   if (!existing) {
     const preview = summaryNode.querySelector(".summary-preview");
@@ -22068,10 +22057,10 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_keys_not_ready: "等待 GCloud 密钥",
   gcloud_sequence_missing: "等待 GCloud 序号",
   gcloud_request_missing: "等待客户端请求",
-  gcloud_request_replay_unavailable: "当前连接不支持请求重发",
+  gcloud_request_replay_unavailable: "当前连接不支持轻量内容替换",
+  next_light_replacement_armed: "已复制请求，等待下个轻量上报",
   gcloud_server_key_invalid: "等待 GCloud 服务端密钥",
-  gcloud_sequence_exhausted: "GCloud 序号已到上限",
-  unsupported_gcloud_replay_mode: "不支持的请求重发方式",
+  unsupported_gcloud_replay_mode: "不支持的轻量内容替换方式",
   gcloud_constructor_busy: "GCloud 正在构造",
   target_context_changed: "连接已经变化，请刷新",
   gcloud_target_changed: "连接已经变化，请刷新",
@@ -22396,8 +22385,8 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       button.type = "button";
       button.className = "account-control-action";
       button.textContent = String(action?.label || key);
-      const canIncrement = key !== "increment" || replay.can_increment === true;
-      const actionReady = replay.ready === true && canIncrement;
+      const actionReady = replay.ready === true
+        && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
       const sequence = Number(replay.source_sequence);
       const sequenceText = Number.isInteger(sequence)
         ? `0x${sequence.toString(16).padStart(8, "0")}`
@@ -22405,14 +22394,15 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       const blockedReason = actionReady
         ? ""
         : accountControlReason(
-            key === "increment" && replay.ready === true
-              ? "gcloud_sequence_exhausted"
+            replay.next_light_armed === true
+              ? "next_light_replacement_armed"
               : replay.reason
           );
       button.title = [
         String(action?.description || ""),
         `最近请求序号=${sequenceText}`,
         Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
+        replay.next_light_armed === true ? "已有一次替换在等待下个轻量上报" : "",
         blockedReason,
       ].filter(Boolean).join(" · ");
       const busyKey = `${identity}|${channelKey}`;
@@ -22539,12 +22529,12 @@ async function waitForAccountControlResult(channel, identity, requestId) {
 function findGcloudRequestReplayReceipt(requestId) {
   const receipt = String(requestId || "").trim().slice(0, 12);
   if (!receipt) return null;
-  const marker = `request_replay_request=${receipt}`;
+  const marker = `request_replace_request=${receipt}`;
   for (let index = state.events.length - 1; index >= 0; index -= 1) {
     const event = state.events[index];
     const summary = String(event?.summary || "");
     if (
-      summary.includes("constructor_role=request_replay")
+      summary.includes("constructor_role=next_light_replace")
       && summary.includes("backend_roundtrip_verified=1")
       && summary.includes(marker)
     ) {
@@ -22595,9 +22585,9 @@ async function submitAccountControl(identity, channel, profile, channelState, op
   if (state.accountControl.busy.has(busyKey)) return;
   state.accountControl.busy.add(busyKey);
   renderAccountControlPanel(state.accountControl.snapshot || {});
-  const actionLabel = operation === "exact"
-    ? "重发请求"
-    : operation === "increment" ? "序号+1重发" : profile;
+  const actionLabel = operation === "replace_next_light"
+    ? "替换下个轻量上报"
+    : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
     let result = await apiPostJson("/api/control/v1/commands", {
@@ -22617,18 +22607,8 @@ async function submitAccountControl(identity, channel, profile, channelState, op
       result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
     ].filter(Boolean).join(" · ") : "";
-    const isReplay = channel === "gcloud" && ["exact", "increment"].includes(operation);
-    const replayVisible = ok && isReplay
-      ? await revealGcloudRequestReplayReceipt(
-          String(channelState?.flow_id || ""),
-          String(result?.request_id || ""),
-        )
-      : false;
-    const replayReceipt = ok && isReplay
-      ? replayVisible
-        ? " · 已切换到目标连接并定位追加报文"
-        : " · 已注入，但未在当前记录窗口定位报文"
-      : "";
+    const isReplay = channel === "gcloud" && operation === "replace_next_light";
+    const replayReceipt = ok && isReplay ? " · 已复制最近请求并等待下一条轻量上报" : "";
     setAccountControlMessage(
       `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}${replayReceipt}`,
       ok ? "success" : "error",

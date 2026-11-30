@@ -11,7 +11,7 @@ APP_JS = Path(__file__).resolve().parents[1] / "tcpv_mitm_emitter" / "app.js"
 
 class GCloudRequestReplayBadgeTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is required")
-    def test_verified_manual_replay_is_labeled_immediately_before_preview(self) -> None:
+    def test_verified_next_light_replacement_is_labeled_before_preview(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function gcloudRequestReplayEvidence(")
         end = source.index("function ensureCS2RelayStyles(", start)
@@ -39,13 +39,10 @@ function render(summary) {
   syncGcloudRequestReplayBadge(root, {summary}, summary);
   return {nodes, badge: nodes[0]};
 }
-const exact = render("constructor_role=request_replay request_replay_mode=exact request_replay_source_sequence=0x00000029 request_replay_sequence=0x00000029 backend_roundtrip_verified=1");
-if (exact.nodes[1].className !== "summary-preview") process.exit(2);
-if (exact.badge.textContent !== "手动追加 · 原序号重发 · 0x00000029 → 0x00000029") process.exit(3);
-const increment = render("constructor_role=request_replay request_replay_mode=increment request_replay_source_sequence=0x00000029 request_replay_sequence=0x0000002a backend_roundtrip_verified=1");
-if (!increment.badge.className.includes("summary-request-replay-increment")) process.exit(4);
-if (increment.badge.textContent !== "手动追加 · 序号+1 · 0x00000029 → 0x0000002a") process.exit(5);
-const unverified = render("constructor_role=request_replay request_replay_mode=increment request_replay_source_sequence=0x00000029 request_replay_sequence=0x0000002a");
+const replaced = render("constructor_role=next_light_replace request_replace_source_sequence=0x00000029 request_replace_light_sequence=0x00000035 backend_roundtrip_verified=1");
+if (replaced.nodes[1].className !== "summary-preview") process.exit(2);
+if (replaced.badge.textContent !== "轻量内容已替换 · 请求 0x00000029 → 轻量 0x00000035") process.exit(3);
+const unverified = render("constructor_role=next_light_replace request_replace_source_sequence=0x00000029 request_replace_light_sequence=0x00000035");
 if (unverified.nodes.length !== 1) process.exit(6);
 '''
         subprocess.run(

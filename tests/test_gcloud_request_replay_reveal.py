@@ -12,7 +12,7 @@ APP_JS = Path(__file__).resolve().parents[1] / "tcpv_mitm_emitter" / "app.js"
 
 class GCloudRequestReplayRevealTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is required")
-    def test_successful_replay_selects_target_flow_and_reveals_receipt(self) -> None:
+    def test_completed_next_light_replace_selects_target_flow_and_reveals_receipt(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function findGcloudRequestReplayReceipt(")
         end = source.index("async function submitAccountControl(", start)
@@ -33,7 +33,7 @@ async function selectFlow(flowId) {
   state.flowId = flowId;
   state.events = [{
     id: "event-42",
-    summary: "constructor_role=request_replay request_replay_request=abcdef123456 backend_roundtrip_verified=1",
+    summary: "constructor_role=next_light_replace request_replace_request=abcdef123456 backend_roundtrip_verified=1",
   }];
 }
 async function syncLatestEvents() {}
@@ -71,14 +71,13 @@ function findEventNodeById(eventId) {
         self.assertIn("getEventId(ev) === state.replayReceiptEventId", function)
         self.assertIn('wrap.classList.add("event-replay-receipt-current")', source)
 
-    def test_success_message_reports_receipt_location(self) -> None:
+    def test_success_message_reports_waiting_for_next_light(self) -> None:
         source = APP_JS.read_text()
         start = source.index("async function submitAccountControl(")
         end = source.index("async function tick()", start)
         function = source[start:end]
-        self.assertIn("revealGcloudRequestReplayReceipt(", function)
-        self.assertIn("已切换到目标连接并定位追加报文", function)
-        self.assertIn("已注入，但未在当前记录窗口定位报文", function)
+        self.assertNotIn("await revealGcloudRequestReplayReceipt(", function)
+        self.assertIn("已复制最近请求并等待下一条轻量上报", function)
 
 
 if __name__ == "__main__":

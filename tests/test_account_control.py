@@ -56,7 +56,7 @@ class _ControlRuntime:
 
 class AccountControlTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
-    def test_gcloud_replay_buttons_show_verified_request_sequence(self) -> None:
+    def test_gcloud_next_light_button_shows_verified_request_sequence(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function accountControlChannelNode(")
         end = source.index("function renderAccountControlPanel(", start)
@@ -71,16 +71,15 @@ const submitAccountControl = () => {};
 '''+source[start:end]+r'''
 const buttons = accountControlChannelNode("test", "gcloud", {
   ready: true, online: true, reason: "ready", profile_states: {},
-  request_replay: {ready: true, reason: "ready", can_increment: true,
+  request_replay: {ready: true, reason: "ready", replace_next_light_ready: true,
     source_sequence: 41, plaintext_bytes: 23},
 }, [], [
-  {key: "exact", label: "重发请求", description: "same"},
-  {key: "increment", label: "序号+1重发", description: "next"},
+  {key: "replace_next_light", label: "替换下个轻量上报", description: "next"},
 ]).children[1].children;
-if (buttons.length !== 2) process.exit(2);
-if (buttons[0].textContent !== "重发请求" || buttons[1].textContent !== "序号+1重发") process.exit(3);
+if (buttons.length !== 1) process.exit(2);
+if (buttons[0].textContent !== "替换下个轻量上报") process.exit(3);
 if (buttons.some(button => button.disabled)) process.exit(4);
-if (!buttons[0].title.includes("0x00000029") || !buttons[1].title.includes("明文=23B")) process.exit(5);
+if (!buttons[0].title.includes("0x00000029") || !buttons[0].title.includes("明文=23B")) process.exit(5);
 process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textContent, title: button.title}))));
 '''
         result = subprocess.run(
@@ -90,7 +89,7 @@ process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textCon
             text=True,
         )
         buttons = json.loads(result.stdout)
-        self.assertEqual([button["text"] for button in buttons], ["重发请求", "序号+1重发"])
+        self.assertEqual([button["text"] for button in buttons], ["替换下个轻量上报"])
         self.assertIn("0x00000029", buttons[0]["title"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
@@ -193,13 +192,13 @@ process.stdout.write(JSON.stringify({first: first.title, second: second.title}))
             json={
                 "channel": "gcloud",
                 "identity": "alice",
-                "operation": "increment",
+                "operation": "replace_next_light",
                 "target_token": "token-g",
                 "target_flow_id": "flow-g",
             },
         )
         self.assertEqual(replayed.status_code, 202)
-        self.assertEqual(runtime.submissions[1]["operation"], "increment")
+        self.assertEqual(runtime.submissions[1]["operation"], "replace_next_light")
         status = client.get(
             "/api/control/v1/status",
             params={"channel": "cs2", "identity": "alice", "request_id": "req-1"},
