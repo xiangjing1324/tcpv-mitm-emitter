@@ -48,6 +48,7 @@ const state = {
     refreshGeneration: 0,
     busy: new Set(),
   },
+  replayReceiptEventId: "",
 };
 
 const el = {
@@ -354,6 +355,12 @@ function installPreviewSummaryStyles() {
       border-color: color-mix(in srgb, #f59e0b 60%, var(--line));
       background: color-mix(in srgb, #f59e0b 13%, var(--panel));
       color: color-mix(in srgb, var(--text) 84%, #fbbf24);
+    }
+    details.event-replay-receipt-current {
+      outline: 2px solid color-mix(in srgb, #22c55e 72%, var(--line));
+      outline-offset: 2px;
+      border-radius: 6px;
+      scroll-margin-block: 72px;
     }
     .summary-insight-opaque {
       --summary-chip-color: #fcd34d;
@@ -2475,6 +2482,7 @@ function resetEventStateForFlowChange() {
   state.hitEventIds = [];
   state.hitCursor = -1;
   state.filteredCount = 0;
+  state.replayReceiptEventId = "";
   clearPayloadCache();
 }
 
@@ -21394,6 +21402,12 @@ function eventIsVerifiedRetagged0037(ev) {
 
 function eventMatchesFilters(ev, reportPending = null, cs2Flow = null) {
   if (!ev || typeof ev !== "object") return false;
+  if (
+    state.replayReceiptEventId
+    && getEventId(ev) === state.replayReceiptEventId
+  ) {
+    return true;
+  }
   if (eventIsVerifiedRetagged0037(ev)) return false;
   if (eventIsTcpViewExactFilteredCommand(ev)) return false;
   const dir = state.filters.dir || "all";
@@ -21767,6 +21781,9 @@ function renderEvents() {
     }
     wrap.dataset.eventId = eventId;
     wrap.className = ev.dir === 0 ? "event-req" : "event-resp";
+    if (eventId === state.replayReceiptEventId) {
+      wrap.classList.add("event-replay-receipt-current");
+    }
     const summaryText = String(ev && ev.summary ? ev.summary : "").trim();
     if (isDecodedFlowEvent(ev, summaryText)) {
       wrap.classList.add("event-decoded-detail");
@@ -22519,6 +22536,60 @@ async function waitForAccountControlResult(channel, identity, requestId) {
   throw new Error("等待执行结果超时");
 }
 
+function findGcloudRequestReplayReceipt(requestId) {
+  const receipt = String(requestId || "").trim().slice(0, 12);
+  if (!receipt) return null;
+  const marker = `request_replay_request=${receipt}`;
+  for (let index = state.events.length - 1; index >= 0; index -= 1) {
+    const event = state.events[index];
+    const summary = String(event?.summary || "");
+    if (
+      summary.includes("constructor_role=request_replay")
+      && summary.includes("backend_roundtrip_verified=1")
+      && summary.includes(marker)
+    ) {
+      return event;
+    }
+  }
+  return null;
+}
+
+async function revealGcloudRequestReplayReceipt(flowId, requestId) {
+  const targetFlowId = String(flowId || "").trim();
+  const receipt = String(requestId || "").trim();
+  if (!targetFlowId || !receipt) return false;
+
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    await loadFlows(false);
+    const targetExists = state.flows.some(
+      item => String(item?.account || "") === targetFlowId
+    );
+    if (targetExists) {
+      if (state.flowId !== targetFlowId || attempt === 0) {
+        await selectFlow(targetFlowId);
+      } else {
+        await syncLatestEvents({
+          drain: true,
+          maxPages: GCLOUD_INITIAL_DRAIN_PAGES,
+          force: true,
+        });
+      }
+      const event = findGcloudRequestReplayReceipt(receipt);
+      if (event) {
+        state.replayReceiptEventId = getEventId(event);
+        renderEvents();
+        const node = findEventNodeById(state.replayReceiptEventId);
+        if (node) {
+          node.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return true;
+      }
+    }
+    await new Promise(resolve => window.setTimeout(resolve, 100));
+  }
+  return false;
+}
+
 async function submitAccountControl(identity, channel, profile, channelState, operation = "") {
   const busyKey = `${identity}|${channel}`;
   if (state.accountControl.busy.has(busyKey)) return;
@@ -22546,8 +22617,20 @@ async function submitAccountControl(identity, channel, profile, channelState, op
       result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
     ].filter(Boolean).join(" · ") : "";
+    const isReplay = channel === "gcloud" && ["exact", "increment"].includes(operation);
+    const replayVisible = ok && isReplay
+      ? await revealGcloudRequestReplayReceipt(
+          String(channelState?.flow_id || ""),
+          String(result?.request_id || ""),
+        )
+      : false;
+    const replayReceipt = ok && isReplay
+      ? replayVisible
+        ? " · 已切换到目标连接并定位追加报文"
+        : " · 已注入，但未在当前记录窗口定位报文"
+      : "";
     setAccountControlMessage(
-      `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}`,
+      `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}${replayReceipt}`,
       ok ? "success" : "error",
     );
   } catch (error) {
