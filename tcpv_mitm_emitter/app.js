@@ -5920,6 +5920,7 @@ const GCLOUD_COMMAND_FULL_LABELS = new Map([
   ["GCloudPostLoginSwitchStatePush", "登录后功能开关同步"],
   ["GCloudPostLoginItemStatePush", "登录后条目状态同步"],
   ["GCloudAceReportPush", "ACE 报告推送"],
+  ["GCloudAceReport0008Push", "ACE 报告推送"],
   ["GCloudWeaponAssetPathPush", "武器资源路径同步"],
   ["GCloudClientCharsetCapabilityReq", "客户端字符集能力请求"],
   ["GCloudClientCharsetCapabilityRes", "客户端字符集能力响应"],
@@ -8844,7 +8845,9 @@ function gcloudNumericCommandInfo(ev, proto = null, summaryText = "") {
 
 function gcloudAceCommandKind(commandName) {
   const name = String(commandName || "");
-  if (/^GCloudAceReportPush$/i.test(name)) return "ace_report";
+  // Keep the retired fixed-0008 alias readable for preserved Redis rows. New
+  // producer events always emit the generic GCloudAceReportPush name.
+  if (/^GCloudAceReport(?:0008)?Push$/i.test(name)) return "ace_report";
   if (/^CSAceSendAntiDataNtf/i.test(name)) return "ace_antidata";
   if (/^CSAceAntiDataAck/i.test(name)) return "ace_ack";
   if (/^CSAceSendLightFeatureDataNtf/i.test(name)) return "ace_light";

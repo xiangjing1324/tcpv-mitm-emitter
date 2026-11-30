@@ -366,6 +366,12 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
             )
             self.assertEqual(len(numeric_message), current["len"])
             cases.append(current)
+        legacy = json.loads(json.dumps(cases[-1]))
+        legacy["summary"] = legacy["summary"].replace(
+            "gcloud_type=GCloudAceReportPush",
+            "gcloud_type=GCloudAceReport0008Push",
+        )
+        cases.append(legacy)
 
         result = self.run_js(cases, """
 const values = events.map(ev => {
@@ -384,17 +390,25 @@ console.log(JSON.stringify({values}));
 """)
         self.assertEqual(
             [row["rootReport"] for row in result["values"]],
-            [0x010A0027, 0x010A0057, 0x010A0008],
+            [0x010A0027, 0x010A0057, 0x010A0008, 0x010A0008],
         )
         self.assertEqual(
             [row["payloadLength"] for row in result["values"]],
-            [22, 22, 50],
+            [22, 22, 50, 50],
         )
         for row in result["values"]:
             self.assertEqual(row["kind"], "ace")
-            self.assertEqual(row["commandName"], "GCloudAceReportPush")
             self.assertEqual(row["commandKind"], "ace_report")
             self.assertEqual(row["deepKind"], "ace_report")
+        self.assertEqual(
+            [row["commandName"] for row in result["values"]],
+            [
+                "GCloudAceReportPush",
+                "GCloudAceReportPush",
+                "GCloudAceReportPush",
+                "GCloudAceReport0008Push",
+            ],
+        )
         self.assertEqual(result["values"][0]["meaning"], "响应反馈/状态字段（结合前序请求解释）")
         self.assertEqual(result["values"][2]["meaning"], "TSS 内层加密响应封套")
 
