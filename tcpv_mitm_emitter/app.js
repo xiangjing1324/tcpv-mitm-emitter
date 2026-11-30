@@ -21651,6 +21651,8 @@ const TCPV_EXACT_FILTERED_COMMANDS = new Set([
   "GCloudHeartbeatRes",
   "GCloudNetworkStatusReq",
   "GCloudNetworkStatusRes",
+  "GCloudPlayerSocialProfileQueryReq",
+  "GCloudPlayerSocialProfileQueryRes",
 ]);
 const TCPV_EXACT_FILTERED_NUMERIC_QUIET_COMMANDS = new Set([
   "GCloudWorldChatEvent",
@@ -21660,6 +21662,8 @@ const TCPV_EXACT_FILTERED_NUMERIC_QUIET_COMMANDS = new Set([
   "GCloudHeartbeatRes",
   "GCloudNetworkStatusReq",
   "GCloudNetworkStatusRes",
+  "GCloudPlayerSocialProfileQueryReq",
+  "GCloudPlayerSocialProfileQueryRes",
 ]);
 
 function eventIsTcpViewExactFilteredCommand(ev) {
