@@ -268,6 +268,7 @@ process.stdout.write(JSON.stringify({{
   store: gcloudCommandDisplay('GCloudFeaturedStoreCatalogRes'),
   genericBlock: gcloudCommandDisplay('GCloudConfigBlock01Req'),
   asset: gcloudCommandDisplay('GCloudWeaponAssetPathPush'),
+  expiry: gcloudCommandDisplay('GCloudActivityResourceExpiryConfigRes'),
 }}));
 """
         completed = subprocess.run(
@@ -344,6 +345,10 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(
             rendered["asset"],
             "武器资源路径同步 · GCloudWeaponAssetPathPush",
+        )
+        self.assertEqual(
+            rendered["expiry"],
+            "活动资源到期通知配置响应 · GCloudActivityResourceExpiryConfigRes",
         )
 
     def test_frontend_promotes_producer_business_strings(self) -> None:

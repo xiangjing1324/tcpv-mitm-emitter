@@ -325,6 +325,10 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
             0x43A773, 0x43AE9C, 0x57F8DE, 0x580007, 0x02B6C1, 0x02BDEA,
             0x2258B2, 0x225FDB, 0x18CD43, 0x18D46C, 0x4E3A68, 0x4E4191,
             0x488AEF, 0x489218, 0x27968B, 0x279DB4,
+            0x055ED5, 0x0565FE, 0x24D9B5, 0x24E0DE, 0x2A50A8, 0x2A57D1,
+            0x2C3D28, 0x2C4451, 0x2D418E, 0x2D48B7, 0x359531, 0x359C5A,
+            0x418659, 0x418D82, 0x49BB44, 0x49C26D, 0x5ACFE6, 0x5AD70F,
+            0x5B2784,
         )
         cases = []
         for message_id in message_ids:
@@ -336,7 +340,7 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
         result = self.run_js(cases, """
 console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,null,ev.summary))}));
 """)
-        self.assertEqual(len(message_ids), 82)
+        self.assertEqual(len(message_ids), 101)
         self.assertTrue(all(row and row["commandName"].startswith("GCloud") for row in result["values"]))
         self.assertTrue(all(row["confidence"] != "unknown" for row in result["values"]))
 
