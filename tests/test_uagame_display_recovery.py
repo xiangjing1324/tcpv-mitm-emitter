@@ -409,7 +409,11 @@ console.log(JSON.stringify({values}));
                 "GCloudAceReport0008Push",
             ],
         )
-        self.assertEqual(result["values"][0]["meaning"], "响应反馈/状态字段（结合前序请求解释）")
+        self.assertEqual(
+            result["values"][0]["meaning"],
+            "响应反馈/状态字段（结合前序请求解释）",
+        )
+        self.assertEqual(result["values"][1]["meaning"], "配置/文件同步反馈")
         self.assertEqual(result["values"][2]["meaning"], "TSS 内层加密响应封套")
 
     def test_already_extracted_uagame_body_is_never_stripped_again(self) -> None:

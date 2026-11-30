@@ -8876,7 +8876,8 @@ function gcloudAceReportMeaning(reportCode) {
   if (report === 0x010a0009) return "TSS 内层加密控制封套";
   if (report === 0x010a0013) return "明文 TLV 文本记录";
   if (report === 0x010a0021) return "控制/反馈记录";
-  if ([0x010a0024, 0x010a0027, 0x010a0044, 0x010a0057].includes(report)) return "响应反馈/状态字段（结合前序请求解释）";
+  if (report === 0x010a0057) return "配置/文件同步反馈";
+  if ([0x010a0024, 0x010a0027, 0x010a0044].includes(report)) return "响应反馈/状态字段（结合前序请求解释）";
   if (report === 0x010a0056) return "同步文件保存请求";
   if ([0x0112235f, 0x01122362].includes(report)) return "设备型号/系统版本画像";
   if ((report & 0xffffff00) === 0x01122300) return `动态 metadata/state family · subtype=0x${(report & 0xff).toString(16).padStart(2, "0")}`;
@@ -12337,7 +12338,7 @@ function reportName(reportCode) {
     0x010a0010: "0011-ack",
     0x010a0027: "响应反馈/状态",
     0x010a0044: "短响应/状态",
-    0x010a0057: "响应反馈/状态",
+    0x010a0057: "配置/文件同步反馈",
     0x0102000a: "leaf",
   };
   if (names[value]) return names[value];
@@ -12448,7 +12449,10 @@ function localChildSemanticProfile(record, reportCode) {
   if (report === 0x010a0010) return semanticProfileValue("010a0011_ack_response", "response.ack", "010a0011 子请求回执（leaf_id 回显）", "confirmed", ["paired_leaf_id", "status_0324"]);
   if (report === 0x010a0036) return semanticProfileValue("sync_file_marker", "control.resource_sync", "配置/规则文件同步标记", "observed", ["report_code", "resource_name"]);
   if (report === 0x010a0056) return semanticProfileValue("sync_file_save_request", "control.resource_sync", "同步文件保存请求", "observed", ["report_code"]);
-  if ([0x010a0024, 0x010a0027, 0x010a0044, 0x010a0057].includes(report)) {
+  if (report === 0x010a0057) {
+    return semanticProfileValue("config_file_sync_feedback", "response.resource_sync", "配置/文件同步反馈", "observed", ["report_010a0057", "dfm_consumer_file_config_sync_family"]);
+  }
+  if ([0x010a0024, 0x010a0027, 0x010a0044].includes(report)) {
     return semanticProfileValue("response_feedback_fields", "response.feedback", "响应反馈/状态字段", "observed", ["fixed_response_offsets", "timeline_required"]);
   }
 
@@ -12836,7 +12840,7 @@ const TSS_RECURSE_REPORT_NAMES = {
   0x010a0044: "短响应/状态",
   0x010a0037: "report-0037",
   0x010a0056: "report-0056",
-  0x010a0057: "响应反馈/状态",
+  0x010a0057: "配置/文件同步反馈",
   0x010a005f: "sync-status",
   0x010a0053: "control-status",
 };
