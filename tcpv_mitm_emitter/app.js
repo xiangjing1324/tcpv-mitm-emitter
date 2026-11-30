@@ -5845,6 +5845,15 @@ const GCLOUD_COMMAND_FULL_LABELS = new Map([
   ["GCloudHeartbeatRes", "GCloud 心跳响应"],
   ["GCloudNetworkStatusReq", "GCloud 网络状态请求"],
   ["GCloudNetworkStatusRes", "GCloud 网络状态响应"],
+  ["GCloudPlayerSocialProfileQueryReq", "玩家资料查询"],
+  ["GCloudPlayerSocialProfileQueryRes", "玩家资料响应"],
+  ["GCloudPlayerRosterSnapshot", "玩家列表候选"],
+  ["GCloudMrpcsResourceSync", "MRPCS 资源下发"],
+  ["GCloudWorldChatEvent", "世界聊天"],
+  ["GCloudPlayerLabelChatEvent", "玩家标签聊天"],
+  ["GCloudGoodsExchangeChatEvent", "卡片交换频道"],
+  ["GCloudClientTableConfigReq", "配置表请求"],
+  ["GCloudClientTableConfigRes", "配置表响应"],
 ]);
 
 function gcloudReadableTypeName(value) {
@@ -8514,6 +8523,10 @@ const GCLOUD_17500_NUMERIC_COMMANDS = new Map([
   [0x6ba2f7, { commandName: "GCloudHeartbeatRes", focus: "heartbeat_res", confidence: "correlated" }],
   [0x0dd84c, { commandName: "GCloudNetworkStatusReq", focus: "network_status_req", confidence: "correlated" }],
   [0x0ddf75, { commandName: "GCloudNetworkStatusRes", focus: "network_status_res", confidence: "correlated" }],
+  [0x2cfc9f, { commandName: "GCloudPlayerSocialProfileQueryReq", focus: "social_profile_req", confidence: "correlated" }],
+  [0x2d03c8, { commandName: "GCloudPlayerSocialProfileQueryRes", focus: "social_profile_res", confidence: "correlated" }],
+  [0x042408, { commandName: "GCloudPlayerRosterSnapshotCandidate", focus: "player_roster", confidence: "inferred_shape" }],
+  [0x5ba272, { commandName: "GCloudMrpcsResourceSync", focus: "mrpcs_resource", confidence: "observed" }],
 ]);
 
 function gcloudNumericEnvelopeFromProto(proto) {
@@ -8550,8 +8563,35 @@ function gcloudNumericCommandInfo(ev, proto = null, summaryText = "") {
   if (!Number.isFinite(messageId)) return null;
   const messageSeq = Number.isFinite(summaryMessageSeq)
     ? summaryMessageSeq
-    : Number.isFinite(Number(envelope && envelope.messageSeq)) ? Number(envelope.messageSeq) : null;
-  const mapped = GCLOUD_17500_NUMERIC_COMMANDS.get(messageId) || null;
+    : envelope && Number.isFinite(Number(envelope.messageSeq)) ? Number(envelope.messageSeq) : null;
+  let mapped = GCLOUD_17500_NUMERIC_COMMANDS.get(messageId) || null;
+  // 0x5a64f4 is a shared push container.  Use the exact protobuf field tag,
+  // byte length and ASCII marker so existing Redis rows gain a name without
+  // classifying unrelated chat text.
+  if (messageId === 0x5a64f4) {
+    const payloads = [ev && ev.pay, ev && ev.before_pay]
+      .filter(Boolean)
+      .map((value) => gcloudBytesToAscii(b64ToBytes(value)));
+    if (payloads.some((value) => value.includes("\x22\x1bgoods_exchange_channel_chat"))) {
+      mapped = {
+        commandName: "GCloudGoodsExchangeChatEvent",
+        focus: "chat_ntf",
+        confidence: "observed_plaintext",
+      };
+    } else if (payloads.some((value) => value.includes("\x22\x13player_label_chat_2"))) {
+      mapped = {
+        commandName: "GCloudPlayerLabelChatEvent",
+        focus: "chat_ntf",
+        confidence: "observed_plaintext",
+      };
+    } else if (payloads.some((value) => value.includes("\x22\x0aworld_chat"))) {
+      mapped = {
+        commandName: "GCloudWorldChatEvent",
+        focus: "chat_ntf",
+        confidence: "observed_plaintext",
+      };
+    }
+  }
   return {
     messageId,
     messageSeq,

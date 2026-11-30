@@ -258,6 +258,10 @@ process.stdout.write(JSON.stringify({{
   ace: gcloudCommandDisplay('CSAceSendAntiDataNtf'),
   generic: gcloudCommandDisplay('CSMarketGetPlayerInfoReq'),
   network: gcloudCommandDisplay('GCloudNetworkStatusRes'),
+  profile: gcloudCommandDisplay('GCloudPlayerSocialProfileQueryRes'),
+  roster: gcloudCommandDisplay('GCloudPlayerRosterSnapshotCandidate'),
+  mrpcs: gcloudCommandDisplay('GCloudMrpcsResourceSync'),
+  goods: gcloudCommandDisplay('GCloudGoodsExchangeChatEvent'),
 }}));
 """
         completed = subprocess.run(
@@ -294,6 +298,22 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(
             rendered["network"],
             "GCloud 网络状态响应 · GCloudNetworkStatusRes",
+        )
+        self.assertEqual(
+            rendered["profile"],
+            "玩家资料响应 · GCloudPlayerSocialProfileQueryRes",
+        )
+        self.assertEqual(
+            rendered["roster"],
+            "玩家列表候选 · GCloudPlayerRosterSnapshot",
+        )
+        self.assertEqual(
+            rendered["mrpcs"],
+            "MRPCS 资源下发 · GCloudMrpcsResourceSync",
+        )
+        self.assertEqual(
+            rendered["goods"],
+            "卡片交换频道 · GCloudGoodsExchangeChatEvent",
         )
 
     def test_frontend_promotes_producer_business_strings(self) -> None:

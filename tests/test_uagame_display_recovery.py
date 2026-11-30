@@ -253,6 +253,32 @@ console.log(JSON.stringify({values:events.map(ev=>{const p=getGcloudPreviewBytes
         result = self.run_js([compact,other,oversized], "console.log(JSON.stringify({values:events.map(ev=>shouldHydrateSummaryBadges(ev))}));")
         self.assertEqual(result["values"], [True,False,False])
 
+    def test_17500_numeric_names_and_shared_push_marker_cover_existing_rows(self) -> None:
+        cases = []
+        for message_id in (0x2CFC9F, 0x2D03C8, 0x042408, 0x5BA272):
+            current = event(b"numeric payload", port=17500)
+            current["summary"] += (
+                f" gcloud_schema=pubgm_numeric_v1 gcloud_message_id=0x{message_id:x}"
+            )
+            cases.append(current)
+        goods = event(b"prefix\x22\x1bgoods_exchange_channel_chat suffix", port=17500)
+        goods["summary"] += " gcloud_schema=pubgm_numeric_v1 gcloud_message_id=0x5a64f4"
+        cases.append(goods)
+        result = self.run_js(cases, """
+console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,null,ev.summary))}));
+""")
+        self.assertEqual(
+            [row["commandName"] for row in result["values"]],
+            [
+                "GCloudPlayerSocialProfileQueryReq",
+                "GCloudPlayerSocialProfileQueryRes",
+                "GCloudPlayerRosterSnapshotCandidate",
+                "GCloudMrpcsResourceSync",
+                "GCloudGoodsExchangeChatEvent",
+            ],
+        )
+        self.assertEqual(result["values"][-1]["confidence"], "observed_plaintext")
+
     def test_already_extracted_uagame_body_is_never_stripped_again(self) -> None:
         body = bytearray(41)
         body[:4] = bytes.fromhex("00000001")
