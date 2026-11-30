@@ -22059,6 +22059,7 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_request_missing: "等待客户端请求",
   gcloud_request_replay_unavailable: "当前连接不支持轻量内容替换",
   next_light_replacement_armed: "已复制请求，等待下个轻量上报",
+  continuous_light_resource_replacement_active: "资源持续替换已开启",
   gcloud_server_key_invalid: "等待 GCloud 服务端密钥",
   unsupported_gcloud_replay_mode: "不支持的轻量内容替换方式",
   gcloud_constructor_busy: "GCloud 正在构造",
@@ -22394,7 +22395,9 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       const blockedReason = actionReady
         ? ""
         : accountControlReason(
-            replay.next_light_armed === true
+            replay.next_light_continuous === true
+              ? "continuous_light_resource_replacement_active"
+              : replay.next_light_armed === true
               ? "next_light_replacement_armed"
               : replay.reason
           );
@@ -22402,7 +22405,11 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
         String(action?.description || ""),
         `最近请求序号=${sequenceText}`,
         Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
-        replay.next_light_armed === true ? "已有一次替换在等待下个轻量上报" : "",
+        replay.next_light_continuous === true
+          ? `资源持续替换=${String(replay.active_profile || "已开启")}`
+          : replay.next_light_armed === true
+            ? "已有一次替换在等待下个轻量上报"
+            : "",
         blockedReason,
       ].filter(Boolean).join(" · ");
       const busyKey = `${identity}|${channelKey}`;
