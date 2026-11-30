@@ -260,7 +260,7 @@ process.stdout.write(JSON.stringify({{
   network: gcloudCommandDisplay('GCloudNetworkStatusRes'),
   profile: gcloudCommandDisplay('GCloudPlayerSocialProfileQueryRes'),
   roster: gcloudCommandDisplay('GCloudPlayerRosterSnapshotCandidate'),
-  mrpcs: gcloudCommandDisplay('GCloudMrpcsResourceSync'),
+  bootstrap: gcloudCommandDisplay('GCloudPostLoginBootstrapData'),
   goods: gcloudCommandDisplay('GCloudGoodsExchangeChatEvent'),
 }}));
 """
@@ -308,8 +308,8 @@ process.stdout.write(JSON.stringify({{
             "玩家列表候选 · GCloudPlayerRosterSnapshot",
         )
         self.assertEqual(
-            rendered["mrpcs"],
-            "MRPCS 资源下发 · GCloudMrpcsResourceSync",
+            rendered["bootstrap"],
+            "登录后初始化数据 · GCloudPostLoginBootstrapData",
         )
         self.assertEqual(
             rendered["goods"],

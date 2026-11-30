@@ -5848,7 +5848,7 @@ const GCLOUD_COMMAND_FULL_LABELS = new Map([
   ["GCloudPlayerSocialProfileQueryReq", "玩家资料查询"],
   ["GCloudPlayerSocialProfileQueryRes", "玩家资料响应"],
   ["GCloudPlayerRosterSnapshot", "玩家列表候选"],
-  ["GCloudMrpcsResourceSync", "MRPCS 资源下发"],
+  ["GCloudPostLoginBootstrapData", "登录后初始化数据"],
   ["GCloudWorldChatEvent", "世界聊天"],
   ["GCloudPlayerLabelChatEvent", "玩家标签聊天"],
   ["GCloudGoodsExchangeChatEvent", "卡片交换频道"],
@@ -8526,7 +8526,7 @@ const GCLOUD_17500_NUMERIC_COMMANDS = new Map([
   [0x2cfc9f, { commandName: "GCloudPlayerSocialProfileQueryReq", focus: "social_profile_req", confidence: "correlated" }],
   [0x2d03c8, { commandName: "GCloudPlayerSocialProfileQueryRes", focus: "social_profile_res", confidence: "correlated" }],
   [0x042408, { commandName: "GCloudPlayerRosterSnapshotCandidate", focus: "player_roster", confidence: "inferred_shape" }],
-  [0x5ba272, { commandName: "GCloudMrpcsResourceSync", focus: "mrpcs_resource", confidence: "observed" }],
+  [0x5ba272, { commandName: "GCloudPostLoginBootstrapData", focus: "post_login_bootstrap", confidence: "observed_sequence" }],
 ]);
 
 function gcloudNumericEnvelopeFromProto(proto) {

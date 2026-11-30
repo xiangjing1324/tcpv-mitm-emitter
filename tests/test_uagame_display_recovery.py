@@ -273,7 +273,7 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
                 "GCloudPlayerSocialProfileQueryReq",
                 "GCloudPlayerSocialProfileQueryRes",
                 "GCloudPlayerRosterSnapshotCandidate",
-                "GCloudMrpcsResourceSync",
+                "GCloudPostLoginBootstrapData",
                 "GCloudGoodsExchangeChatEvent",
             ],
         )
