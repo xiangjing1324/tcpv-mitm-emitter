@@ -262,6 +262,9 @@ process.stdout.write(JSON.stringify({{
   roster: gcloudCommandDisplay('GCloudPlayerRosterSnapshotCandidate'),
   bootstrap: gcloudCommandDisplay('GCloudPostLoginBootstrapData'),
   goods: gcloudCommandDisplay('GCloudGoodsExchangeChatEvent'),
+  screenRatio: gcloudCommandDisplay('GCloudScreenRatioConfigRes'),
+  controlLayout: gcloudCommandDisplay('GCloudControlLayoutConfigRes'),
+  gyro: gcloudCommandDisplay('GCloudGyroscopeSensitivityConfigRes'),
 }}));
 """
         completed = subprocess.run(
@@ -314,6 +317,18 @@ process.stdout.write(JSON.stringify({{
         self.assertEqual(
             rendered["goods"],
             "卡片交换频道 · GCloudGoodsExchangeChatEvent",
+        )
+        self.assertEqual(
+            rendered["screenRatio"],
+            "屏幕比例配置响应 · GCloudScreenRatioConfigRes",
+        )
+        self.assertEqual(
+            rendered["controlLayout"],
+            "操作布局配置响应 · GCloudControlLayoutConfigRes",
+        )
+        self.assertEqual(
+            rendered["gyro"],
+            "陀螺仪灵敏度配置响应 · GCloudGyroscopeSensitivityConfigRes",
         )
 
     def test_frontend_promotes_producer_business_strings(self) -> None:

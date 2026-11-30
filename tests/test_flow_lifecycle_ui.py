@@ -142,20 +142,24 @@ function gcloudReadableTypeName(value) { return String(value || ""); }
             with self.subTest(summary=summary):
                 self.assertTrue(self.evaluate_visibility(summary))
 
-    def test_verified_17500_numeric_chat_events_are_filtered(self) -> None:
-        prefix = " ".join((
-            "command=0x4013",
-            "crypto=decrypted",
-            "gcloud_type_source=numeric",
-            "gcloud_type_confidence=observed_plaintext",
-        ))
-        for command in (
-            "GCloudWorldChatEvent",
-            "GCloudPlayerLabelChatEvent",
-            "GCloudGoodsExchangeChatEvent",
-        ):
+    def test_verified_17500_numeric_chat_and_heartbeat_events_are_filtered(self) -> None:
+        cases = (
+            ("GCloudWorldChatEvent", "observed_plaintext"),
+            ("GCloudPlayerLabelChatEvent", "observed_plaintext"),
+            ("GCloudGoodsExchangeChatEvent", "observed_plaintext"),
+            ("GCloudHeartbeatReq", "correlated"),
+            ("GCloudHeartbeatRes", "correlated"),
+        )
+        for command, confidence in cases:
             with self.subTest(command=command):
-                self.assertFalse(self.evaluate_visibility(f"{prefix} gcloud_type={command}"))
+                summary = " ".join((
+                    "command=0x4013",
+                    "crypto=decrypted",
+                    "gcloud_type_source=numeric",
+                    f"gcloud_type_confidence={confidence}",
+                    f"gcloud_type={command}",
+                ))
+                self.assertFalse(self.evaluate_visibility(summary))
 
     def test_unverified_or_near_17500_chat_names_remain_visible(self) -> None:
         controls = (

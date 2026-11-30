@@ -276,7 +276,10 @@ console.log(JSON.stringify({values:events.map(ev=>{const p=getGcloudPreviewBytes
 
     def test_17500_numeric_names_and_shared_push_marker_cover_existing_rows(self) -> None:
         cases = []
-        for message_id in (0x2CFC9F, 0x2D03C8, 0x042408, 0x5BA272):
+        for message_id in (
+            0x2CFC9F, 0x2D03C8, 0x042408, 0x5BA272,
+            0x40BEC0, 0x40C5E9, 0x55A598, 0x55ACC1, 0x6E0B55, 0x6E127E,
+        ):
             current = event(b"numeric payload", port=17500)
             current["summary"] += (
                 f" gcloud_schema=pubgm_numeric_v1 gcloud_message_id=0x{message_id:x}"
@@ -295,6 +298,12 @@ console.log(JSON.stringify({values:events.map(ev=>gcloudNumericCommandInfo(ev,nu
                 "GCloudPlayerSocialProfileQueryRes",
                 "GCloudPlayerRosterSnapshotCandidate",
                 "GCloudPostLoginBootstrapData",
+                "GCloudScreenRatioConfigReq",
+                "GCloudScreenRatioConfigRes",
+                "GCloudControlLayoutConfigReq",
+                "GCloudControlLayoutConfigRes",
+                "GCloudGyroscopeSensitivityConfigReq",
+                "GCloudGyroscopeSensitivityConfigRes",
                 "GCloudGoodsExchangeChatEvent",
             ],
         )

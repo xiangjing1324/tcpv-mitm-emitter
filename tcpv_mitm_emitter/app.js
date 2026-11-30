@@ -5890,6 +5890,12 @@ const GCLOUD_COMMAND_FULL_LABELS = new Map([
   ["GCloudGoodsExchangeChatEvent", "卡片交换频道"],
   ["GCloudClientTableConfigReq", "配置表请求"],
   ["GCloudClientTableConfigRes", "配置表响应"],
+  ["GCloudScreenRatioConfigReq", "屏幕比例配置请求"],
+  ["GCloudScreenRatioConfigRes", "屏幕比例配置响应"],
+  ["GCloudControlLayoutConfigReq", "操作布局配置请求"],
+  ["GCloudControlLayoutConfigRes", "操作布局配置响应"],
+  ["GCloudGyroscopeSensitivityConfigReq", "陀螺仪灵敏度配置请求"],
+  ["GCloudGyroscopeSensitivityConfigRes", "陀螺仪灵敏度配置响应"],
 ]);
 
 function gcloudReadableTypeName(value) {
@@ -8563,6 +8569,12 @@ const GCLOUD_17500_NUMERIC_COMMANDS = new Map([
   [0x2d03c8, { commandName: "GCloudPlayerSocialProfileQueryRes", focus: "social_profile_res", confidence: "correlated" }],
   [0x042408, { commandName: "GCloudPlayerRosterSnapshotCandidate", focus: "player_roster", confidence: "inferred_shape" }],
   [0x5ba272, { commandName: "GCloudPostLoginBootstrapData", focus: "post_login_bootstrap", confidence: "observed_sequence" }],
+  [0x40bec0, { commandName: "GCloudScreenRatioConfigReq", focus: "screen_ratio_config_req", confidence: "correlated_content_pair" }],
+  [0x40c5e9, { commandName: "GCloudScreenRatioConfigRes", focus: "screen_ratio_config_res", confidence: "observed_content_family" }],
+  [0x55a598, { commandName: "GCloudControlLayoutConfigReq", focus: "control_layout_config_req", confidence: "correlated_content_pair" }],
+  [0x55acc1, { commandName: "GCloudControlLayoutConfigRes", focus: "control_layout_config_res", confidence: "observed_content_family" }],
+  [0x6e0b55, { commandName: "GCloudGyroscopeSensitivityConfigReq", focus: "gyro_sensitivity_config_req", confidence: "correlated_content_pair" }],
+  [0x6e127e, { commandName: "GCloudGyroscopeSensitivityConfigRes", focus: "gyro_sensitivity_config_res", confidence: "observed_content_family" }],
 ]);
 
 function gcloudNumericEnvelopeFromProto(proto) {
@@ -21483,11 +21495,15 @@ const TCPV_EXACT_FILTERED_COMMANDS = new Set([
   "GCloudWorldChatEvent",
   "GCloudPlayerLabelChatEvent",
   "GCloudGoodsExchangeChatEvent",
+  "GCloudHeartbeatReq",
+  "GCloudHeartbeatRes",
 ]);
-const TCPV_EXACT_FILTERED_NUMERIC_CHAT_COMMANDS = new Set([
+const TCPV_EXACT_FILTERED_NUMERIC_QUIET_COMMANDS = new Set([
   "GCloudWorldChatEvent",
   "GCloudPlayerLabelChatEvent",
   "GCloudGoodsExchangeChatEvent",
+  "GCloudHeartbeatReq",
+  "GCloudHeartbeatRes",
 ]);
 
 function eventIsTcpViewExactFilteredCommand(ev) {
@@ -21501,7 +21517,7 @@ function eventIsTcpViewExactFilteredCommand(ev) {
   const name = observationVerified
     ? readSummaryValue(summary, "gcloud_observation_command")
     : gcloudSummaryProducerCommandName(summary);
-  if (!observationVerified && !TCPV_EXACT_FILTERED_NUMERIC_CHAT_COMMANDS.has(name)) return false;
+  if (!observationVerified && !TCPV_EXACT_FILTERED_NUMERIC_QUIET_COMMANDS.has(name)) return false;
   if (TCPV_EXACT_FILTERED_COMMANDS.has(name)) return true;
   for (const suffix of TCPV_EXACT_FILTERED_COMMAND_SUFFIXES) {
     if (!name.endsWith(suffix)) continue;
