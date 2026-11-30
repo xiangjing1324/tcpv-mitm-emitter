@@ -18,6 +18,10 @@ class PacketVisibilityUiTests(unittest.TestCase):
         start = source.index("const TCPV_EXACT_FILTERED_COMMAND_BASES")
         end = source.index("function findEventNodeById(")
         event_filter = source[start:end]
+        producer_start = source.index("function gcloudSummaryProducerCommandName(")
+        producer_end = re.search(r"(?m)^}$", source[producer_start:])
+        assert producer_end is not None
+        producer_parser = source[producer_start:producer_start + producer_end.end()]
         cls.runtime = """
 function escapeRegexLiteral(text) {
   return String(text || "").replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&");
@@ -41,7 +45,8 @@ function eventHasCsob() { return false; }
 function normalizeAceFilterMode() { return "all"; }
 function currentFlowLooksLikeGcloud65010() { return true; }
 function gcloudEventClass() { return ""; }
-""" + event_filter
+function gcloudReadableTypeName(value) { return String(value || ""); }
+""" + producer_parser + "\n" + event_filter
 
     @classmethod
     def evaluate_visibility(cls, summary: str, *, direction: int = 0) -> bool:
@@ -137,6 +142,37 @@ function gcloudEventClass() { return ""; }
             with self.subTest(summary=summary):
                 self.assertTrue(self.evaluate_visibility(summary))
 
+    def test_verified_17500_numeric_chat_events_are_filtered(self) -> None:
+        prefix = " ".join((
+            "command=0x4013",
+            "crypto=decrypted",
+            "gcloud_type_source=numeric",
+            "gcloud_type_confidence=observed_plaintext",
+        ))
+        for command in (
+            "GCloudWorldChatEvent",
+            "GCloudPlayerLabelChatEvent",
+            "GCloudGoodsExchangeChatEvent",
+        ):
+            with self.subTest(command=command):
+                self.assertFalse(self.evaluate_visibility(f"{prefix} gcloud_type={command}"))
+
+    def test_unverified_or_near_17500_chat_names_remain_visible(self) -> None:
+        controls = (
+            "command=0x4013 crypto=decrypted gcloud_type=GCloudWorldChatEvent",
+            "command=0x4013 crypto=decrypted gcloud_type_source=legacy "
+            "gcloud_type_confidence=observed_plaintext gcloud_type=GCloudWorldChatEvent",
+            "command=0x4013 crypto=decrypted gcloud_type_source=numeric "
+            "gcloud_type_confidence=unknown gcloud_type=GCloudWorldChatEvent",
+            "command=0x4013 crypto=decrypted gcloud_type_source=numeric "
+            "gcloud_type_confidence=observed_plaintext gcloud_type=GCloudWorldChatEventExtra",
+            "command=0x4013 crypto=encrypted gcloud_type_source=numeric "
+            "gcloud_type_confidence=observed_plaintext gcloud_type=GCloudWorldChatEvent",
+        )
+        for summary in controls:
+            with self.subTest(summary=summary):
+                self.assertTrue(self.evaluate_visibility(summary))
+
     def test_verified_sent_0009_to_0037_rewrite_is_filtered(self) -> None:
         summary = " ".join((
             "command=0x4013",
@@ -212,6 +248,72 @@ function gcloudEventClass() { return ""; }
         source += "\nconsole.log(JSON.stringify(eventMatchesFilters(" + json.dumps({"dir": 0, "len": 87, "summary": summary}) + ")));"
         result = subprocess.run(["node", "-e", source], check=True, capture_output=True, text=True, timeout=5)
         self.assertFalse(json.loads(result.stdout))
+
+
+class EventListScrollStabilityTests(unittest.TestCase):
+    @staticmethod
+    def _function(source: str, name: str) -> str:
+        start = source.index(f"function {name}(")
+        end = re.search(r"(?m)^}$", source[start:])
+        assert end is not None
+        return source[start:start + end.end()]
+
+    def test_scroll_position_and_bottom_follow_are_restored(self) -> None:
+        source = APP_JS.read_text()
+        functions = "\n".join(self._function(source, name) for name in (
+            "captureEventListScrollState",
+            "restoreEventListScrollState",
+        ))
+        script = f"""
+const state = {{ flowId: 'flow-a' }};
+const root = {{
+  dataset: {{ renderFlowId: 'flow-a' }},
+  scrollTop: 420, scrollHeight: 1000, clientHeight: 300,
+  querySelector: () => ({{}}),
+}};
+{functions}
+const middle = captureEventListScrollState(root);
+root.scrollHeight = 1300;
+restoreEventListScrollState(root, middle);
+const middleRestored = root.scrollTop;
+root.scrollTop = 1000;
+const bottom = captureEventListScrollState(root);
+root.scrollHeight = 1600;
+restoreEventListScrollState(root, bottom);
+const bottomRestored = root.scrollTop;
+root.dataset.renderFlowId = 'flow-b';
+const crossFlow = captureEventListScrollState(root);
+console.log(JSON.stringify({{ middleRestored, bottomRestored, crossFlow }}));
+"""
+        result = subprocess.run(
+            ["node", "-e", script], check=True, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(json.loads(result.stdout), {
+            "middleRestored": 420,
+            "bottomRestored": 1300,
+            "crossFlow": None,
+        })
+
+    def test_live_render_is_deferred_only_while_detail_is_open(self) -> None:
+        source = APP_JS.read_text()
+        function = self._function(source, "shouldDeferLiveEventRender")
+        script = f"""
+let open = true;
+function hasOpenEventDetails() {{ return open; }}
+{function}
+const values = [
+  shouldDeferLiveEventRender(false, true),
+  shouldDeferLiveEventRender(true, true),
+  shouldDeferLiveEventRender(false, false),
+];
+open = false;
+values.push(shouldDeferLiveEventRender(false, true));
+console.log(JSON.stringify(values));
+"""
+        result = subprocess.run(
+            ["node", "-e", script], check=True, capture_output=True, text=True, timeout=5,
+        )
+        self.assertEqual(json.loads(result.stdout), [True, False, False, False])
 
 
 class FlowLifecycleUiTests(unittest.TestCase):

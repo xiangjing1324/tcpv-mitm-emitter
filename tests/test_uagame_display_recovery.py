@@ -169,14 +169,28 @@ const results = events.map(ev => {
         compact = dict(direct, pay="")
         compressed = event(literal_lz4(envelope(self.body)))
         unrelated = event(envelope(b"", 0x08F30001))
-        result = self.run_js([direct, compact, compressed, unrelated], """
+        bootstrap_payload = bytes(224) + b"mrpcs-ios-l.data"
+        bootstrap = event(bootstrap_payload, port=17500)
+        bootstrap["summary"] += (
+            " gcloud_schema=pubgm_numeric_v1"
+            " gcloud_message_id=0x5ba272"
+            " gcloud_type=GCloudPostLoginBootstrapData"
+            " gcloud_type_source=numeric"
+            " gcloud_type_confidence=observed_sequence"
+        )
+        bootstrap_compact = dict(bootstrap, pay="")
+        result = self.run_js(
+            [direct, compact, compressed, unrelated, bootstrap, bootstrap_compact],
+            """
 console.log(JSON.stringify({values:events.map(ev=>({
   cls:gcloudEventClass(ev),
   hint:hasMrpcsCompactResourceHint(ev),
   resource:isMrpcsGcloudResourceCandidate(ev),
   candidate:isMrpcsObservationCandidate(ev),
+  names:extractMrpcsResourceNames(b64ToBytes(ev.pay)),
 }))}));
-""")
+""",
+        )
         for row in result["values"][:3]:
             self.assertEqual(row["cls"], "gcloud_4013")
             self.assertTrue(row["resource"])
@@ -185,6 +199,13 @@ console.log(JSON.stringify({values:events.map(ev=>({
         self.assertTrue(result["values"][1]["hint"])
         self.assertFalse(result["values"][3]["resource"])
         self.assertFalse(result["values"][3]["candidate"])
+        for row in result["values"][4:]:
+            self.assertEqual(row["cls"], "gcloud_4013")
+            self.assertFalse(row["hint"])
+            self.assertTrue(row["resource"])
+            self.assertTrue(row["candidate"])
+        self.assertEqual(result["values"][4]["names"], ["mrpcs-ios-l.data"])
+        self.assertEqual(result["values"][5]["names"], [])
 
     def test_crc_mismatch_is_explicit_not_verified(self) -> None:
         bad = self.tuple[:-1] + bytes([self.tuple[-1] ^ 1])

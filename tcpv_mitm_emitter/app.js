@@ -32,6 +32,7 @@ const state = {
   hitCursor: -1,
   pendingHitScroll: false,
   filteredCount: 0,
+  pendingLiveRender: false,
   dumpScrollLeft: new Map(),
   sidebarHidden: false,
   gcloud9001PairIndex: null,
@@ -2308,6 +2309,33 @@ function hasOpenEventDetails() {
   return !!(el.events && typeof el.events.querySelector === "function" && el.events.querySelector("details[data-event-id][open]"));
 }
 
+function captureEventListScrollState(root = el.events) {
+  if (!root || typeof root.querySelector !== "function") return null;
+  if (String(root.dataset.renderFlowId || "") !== String(state.flowId || "")) return null;
+  if (!root.querySelector("details[data-event-id]")) return null;
+  const scrollTop = Math.max(0, Number(root.scrollTop || 0));
+  const maxTop = Math.max(0, Number(root.scrollHeight || 0) - Number(root.clientHeight || 0));
+  return {
+    flowId: String(state.flowId || ""),
+    scrollTop,
+    followBottom: maxTop - scrollTop <= 32,
+  };
+}
+
+function restoreEventListScrollState(root, snapshot) {
+  if (!root || !snapshot) return;
+  if (String(snapshot.flowId || "") !== String(state.flowId || "")) return;
+  if (String(root.dataset.renderFlowId || "") !== String(state.flowId || "")) return;
+  const maxTop = Math.max(0, Number(root.scrollHeight || 0) - Number(root.clientHeight || 0));
+  root.scrollTop = snapshot.followBottom
+    ? maxTop
+    : Math.max(0, Math.min(maxTop, Number(snapshot.scrollTop || 0)));
+}
+
+function shouldDeferLiveEventRender(force, changed) {
+  return !force && !!changed && hasOpenEventDetails();
+}
+
 function setupWheelRouting() {
   const routeWheel = (scrollEl, delta) => {
     if (!scrollEl) return false;
@@ -2715,8 +2743,16 @@ async function syncLatestEvents(options = {}) {
     }
 
     if (changed || shouldRenderEmpty) {
-      renderEvents();
-      scheduleMrpcsObservationIndex();
+      // Rebuilding every expanded packet body while the operator is reading it
+      // destroys the inner scroll range and visibly pulls the scrollbar back.
+      // Keep ingesting events, but defer the DOM rebuild until all details are
+      // closed. Collapsed lists retain their exact vertical position below.
+      if (shouldDeferLiveEventRender(force, changed)) {
+        state.pendingLiveRender = true;
+      } else {
+        renderEvents();
+        scheduleMrpcsObservationIndex();
+      }
     }
   } catch (e) {
     if (requestFlowId === state.flowId && requestToken === state.syncToken) {
@@ -17348,13 +17384,21 @@ function isMrpcsGcloudResourceCandidate(ev) {
   if (hasMrpcsCompactResourceHint(ev)) return true;
   const summary = String(ev && ev.summary || "");
   const meta = parseGcloud65010Summary(summary, ev);
-  return String(meta && meta.targetPort || "") === "20001"
-    && Number(meta && meta.command) === 0x4013
-    && String(meta && meta.crypto || "").toLowerCase() === "decrypted"
-    && String(meta && meta.direction || "").toLowerCase() === "inbound"
-    // Verified live shape: this inbound opcode carries the iOS MRPCS resource
-    // tuple even though direction prevents calling it CSAccountLoginReq.
-    && parseFlexibleInt(meta && meta.gcloudOpcode) === 0x08000001;
+  if (Number(meta && meta.command) !== 0x4013
+      || String(meta && meta.crypto || "").toLowerCase() !== "decrypted"
+      || String(meta && meta.direction || "").toLowerCase() !== "inbound") return false;
+  const targetPort = String(meta && meta.targetPort || "");
+  if (targetPort === "20001") {
+    // Verified DFM/UAGame shape: this inbound opcode carries the iOS MRPCS
+    // resource tuple even though direction prevents calling it LoginReq.
+    return parseFlexibleInt(meta && meta.gcloudOpcode) === 0x08000001;
+  }
+  // The 17500 producer identifies the login-following resource carrier by an
+  // exact numeric envelope. Mark compact rows for bounded payload hydration;
+  // the badge is still created only after mrpcs*.data bytes are observed.
+  return targetPort === "17500"
+    && parseFlexibleInt(readSummaryValue(summary, "gcloud_message_id")) === 0x5ba272
+    && gcloudSummaryProducerCommandName(summary) === "GCloudPostLoginBootstrapData";
 }
 
 function isMrpcsObservationCandidate(ev) {
@@ -17683,6 +17727,7 @@ function appendMrpcsLineage(badge, annotation, fallbackCurrentName = "") {
   }
   if (beforeNames.length > 0) {
     appendStage(beforeNames, "summary-mrpcs-lineage-before");
+    badge.appendChild(document.createTextNode(" · 已移除"));
     return true;
   }
   return false;
@@ -21435,14 +21480,28 @@ const TCPV_EXACT_FILTERED_COMMANDS = new Set([
   "CSPlayerCustomDataNtf",
   "CSWAssemblyGetAmmoLoadoutRes",
   "CSPlayerInfoGetPakKeysRes",
+  "GCloudWorldChatEvent",
+  "GCloudPlayerLabelChatEvent",
+  "GCloudGoodsExchangeChatEvent",
+]);
+const TCPV_EXACT_FILTERED_NUMERIC_CHAT_COMMANDS = new Set([
+  "GCloudWorldChatEvent",
+  "GCloudPlayerLabelChatEvent",
+  "GCloudGoodsExchangeChatEvent",
 ]);
 
 function eventIsTcpViewExactFilteredCommand(ev) {
   const summary = String(ev && ev.summary || "");
-  if (readSummaryValue(summary, "gcloud_observation_command_names_verified") !== "1") return false;
   if (parseFlexibleInt(readSummaryValue(summary, "command")) !== 0x4013) return false;
   if (readSummaryValue(summary, "crypto") !== "decrypted") return false;
-  const name = readSummaryValue(summary, "gcloud_observation_command");
+  const observationVerified = readSummaryValue(
+    summary,
+    "gcloud_observation_command_names_verified",
+  ) === "1";
+  const name = observationVerified
+    ? readSummaryValue(summary, "gcloud_observation_command")
+    : gcloudSummaryProducerCommandName(summary);
+  if (!observationVerified && !TCPV_EXACT_FILTERED_NUMERIC_CHAT_COMMANDS.has(name)) return false;
   if (TCPV_EXACT_FILTERED_COMMANDS.has(name)) return true;
   for (const suffix of TCPV_EXACT_FILTERED_COMMAND_SUFFIXES) {
     if (!name.endsWith(suffix)) continue;
@@ -21728,6 +21787,7 @@ function buildSemanticTimelinePanel(events) {
 }
 
 function renderEvents() {
+  const eventListScrollState = captureEventListScrollState(el.events);
   snapshotDumpScrollPositions(el.events);
   const openIds = new Set();
   for (const node of el.events.querySelectorAll("details[data-event-id]")) {
@@ -21738,6 +21798,8 @@ function renderEvents() {
   state.expandedIds = openIds;
 
   el.events.innerHTML = "";
+  el.events.dataset.renderFlowId = String(state.flowId || "");
+  state.pendingLiveRender = false;
   updateAceFilterUi();
   const cs2Flow = cs2IsCurrentFlow();
   if (el.filterCS2Report) {
@@ -22072,6 +22134,11 @@ function renderEvents() {
           if (!needFullScan && !ev.__tcpvSummaryHydrated) {
             ev.pay = "";
           }
+          if (state.pendingLiveRender && !hasOpenEventDetails()) {
+            requestAnimationFrame(() => {
+              if (state.pendingLiveRender && !hasOpenEventDetails()) renderEvents();
+            });
+          }
         }
       });
     } else {
@@ -22113,6 +22180,7 @@ function renderEvents() {
     });
   }
   if (mrpcsVisibleCandidatesChanged) scheduleMrpcsObservationIndex();
+  restoreEventListScrollState(el.events, eventListScrollState);
 }
 
 const ACCOUNT_CONTROL_REASON_LABELS = {
@@ -22738,7 +22806,7 @@ async function tick() {
     const line =
       `emit=${s.emit_count} write=${s.write_count} err=${s.write_error_count} drop=${s.dropped_count} ` +
       `q=${s.queue_size} local=${state.events.length} view=${state.filteredCount}/${state.events.length} ` +
-      `ofs=${getPreviewOffset()} follow=${state.autoRefresh ? "auto" : "manual"}` +
+      `ofs=${getPreviewOffset()} follow=${state.autoRefresh ? (state.pendingLiveRender ? "auto-hold" : "auto") : "manual"}` +
       `${state.search.active ? ` hit=${state.hitEventIds.length}` : ""}`;
     if (s.last_write_error) {
       setStatus(`${line} | last_error=${s.last_write_error}`);

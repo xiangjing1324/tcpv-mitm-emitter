@@ -1012,6 +1012,12 @@ badge = render({{
   matched: false, relation: '', deltaMs: null, indexComplete: true,
 }});
 if (badge.textContent.includes('before') || badge.querySelector('.summary-mrpcs-lineage-before') || badge.querySelector('.summary-mrpcs-lineage-current').textContent !== 'current') throw new Error('request badge mixed before variant evidence into current role');
+badge = render({{
+  type: 'reference', filename: '', currentNames: [], beforeNames: ['mrpcs-ios-l.data'],
+  businessRole: 'reference', businessNames: [], reportCodes: [], beforeReportCodes: [],
+  matched: false, relation: '', deltaMs: null, indexComplete: true,
+}});
+if (!badge.textContent.includes('ios-l') || !badge.textContent.includes('已移除') || !badge.querySelector('.summary-mrpcs-lineage-before') || badge.querySelector('.summary-mrpcs-lineage-current')) throw new Error('before-only MRPCS removal was not explicit');
 badge = render({{ type: 'transfer', dir: 1, structuredChunk: false, summaryVerifiedTransfer: true, chunkIndex: 5, currentNames: [], beforeNames: [] }});
 if (!badge.textContent.includes('005f 未完整解析') || badge.textContent.includes('v_ic') || badge.querySelector('.summary-mrpcs-lineage-current') || badge.querySelector('.summary-mrpcs-lineage-before')) throw new Error('summary-only state invented file evidence');
 console.log(JSON.stringify({{ ok: true, text: badge.textContent }}));
