@@ -56,6 +56,44 @@ class _ControlRuntime:
 
 class AccountControlTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
+    def test_gcloud_replay_buttons_show_verified_request_sequence(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        script = r'''
+const document = {createElement(tag) { return {
+  tag, children: [], append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); }, addEventListener() {},
+}; }};
+const state = {accountControl: {busy: new Set()}};
+const accountControlReason = reason => String(reason);
+const submitAccountControl = () => {};
+'''+source[start:end]+r'''
+const buttons = accountControlChannelNode("test", "gcloud", {
+  ready: true, online: true, reason: "ready", profile_states: {},
+  request_replay: {ready: true, reason: "ready", can_increment: true,
+    source_sequence: 41, plaintext_bytes: 23},
+}, [], [
+  {key: "exact", label: "重发请求", description: "same"},
+  {key: "increment", label: "序号+1重发", description: "next"},
+]).children[1].children;
+if (buttons.length !== 2) process.exit(2);
+if (buttons[0].textContent !== "重发请求" || buttons[1].textContent !== "序号+1重发") process.exit(3);
+if (buttons.some(button => button.disabled)) process.exit(4);
+if (!buttons[0].title.includes("0x00000029") || !buttons[1].title.includes("明文=23B")) process.exit(5);
+process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textContent, title: button.title}))));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        buttons = json.loads(result.stdout)
+        self.assertEqual([button["text"] for button in buttons], ["重发请求", "序号+1重发"])
+        self.assertIn("0x00000029", buttons[0]["title"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
     def test_live_metadata_changes_the_actual_button_tooltip(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function accountControlChannelNode(")
@@ -150,6 +188,18 @@ process.stdout.write(JSON.stringify({first: first.title, second: second.title}))
         )
         self.assertEqual(submitted.status_code, 202)
         self.assertEqual(runtime.submissions[0]["target_token"], "token-a")
+        replayed = client.post(
+            "/api/control/v1/commands",
+            json={
+                "channel": "gcloud",
+                "identity": "alice",
+                "operation": "increment",
+                "target_token": "token-g",
+                "target_flow_id": "flow-g",
+            },
+        )
+        self.assertEqual(replayed.status_code, 202)
+        self.assertEqual(runtime.submissions[1]["operation"], "increment")
         status = client.get(
             "/api/control/v1/status",
             params={"channel": "cs2", "identity": "alice", "request_id": "req-1"},
@@ -215,6 +265,8 @@ process.stdout.write(JSON.stringify({first: first.title, second: second.title}))
         self.assertIn("channel.profile_states", channel)
         self.assertIn("profileState.ready === true", channel)
         self.assertIn("button.disabled = !profileReady", channel)
+        self.assertIn("channel.request_replay", channel)
+        self.assertIn('submitAccountControl(identity, channelKey, "", channel, key)', channel)
 
     def test_panel_filters_offline_accounts_and_channel_rows(self) -> None:
         source = APP_JS.read_text()

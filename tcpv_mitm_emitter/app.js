@@ -336,6 +336,25 @@ function installPreviewSummaryStyles() {
       --summary-chip-line: rgba(52, 211, 153, 0.42);
       font-weight: 800;
     }
+    .summary-request-replay-badge {
+      flex: 0 0 auto;
+      display: inline-flex;
+      align-items: center;
+      padding: 1px 6px;
+      border: 1px solid color-mix(in srgb, #22c55e 58%, var(--line));
+      border-radius: 999px;
+      background: color-mix(in srgb, #22c55e 13%, var(--panel));
+      color: color-mix(in srgb, var(--text) 84%, #4ade80);
+      font-size: 11px;
+      font-weight: 850;
+      line-height: 1.35;
+      white-space: nowrap;
+    }
+    .summary-request-replay-increment {
+      border-color: color-mix(in srgb, #f59e0b 60%, var(--line));
+      background: color-mix(in srgb, #f59e0b 13%, var(--panel));
+      color: color-mix(in srgb, var(--text) 84%, #fbbf24);
+    }
     .summary-insight-opaque {
       --summary-chip-color: #fcd34d;
       --summary-chip-bg: rgba(245, 158, 11, 0.16);
@@ -18955,6 +18974,46 @@ function cs2NativeCompletionEvidence(ev, reportCounts, constructor) {
   };
 }
 
+function gcloudRequestReplayEvidence(ev, summaryText) {
+  const summary = String(summaryText || ev?.summary || "");
+  if (!/(?:^|\s)constructor_role=request_replay(?=\s|$)/.test(summary)) return null;
+  if (!/(?:^|\s)backend_roundtrip_verified=1(?=\s|$)/.test(summary)) return null;
+  const mode = String(
+    /(?:^|\s)request_replay_mode=(exact|increment)(?=\s|$)/.exec(summary)?.[1] || ""
+  );
+  const source = String(
+    /(?:^|\s)request_replay_source_sequence=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""
+  ).toLowerCase();
+  const sequence = String(
+    /(?:^|\s)request_replay_sequence=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""
+  ).toLowerCase();
+  if (!mode || !source || !sequence) return null;
+  return {mode, sourceSequence: source, sequence};
+}
+
+function syncGcloudRequestReplayBadge(summaryNode, ev, summaryText) {
+  if (!summaryNode || typeof summaryNode.querySelector !== "function") return;
+  const existing = summaryNode.querySelector(".summary-request-replay-badge");
+  const replay = gcloudRequestReplayEvidence(ev, summaryText);
+  if (!replay) {
+    if (existing) existing.remove();
+    return;
+  }
+  const badge = existing || document.createElement("span");
+  badge.className = `summary-request-replay-badge${
+    replay.mode === "increment" ? " summary-request-replay-increment" : ""
+  }`;
+  const action = replay.mode === "increment" ? "序号+1" : "原序号重发";
+  badge.textContent = `手动追加 · ${action} · ${replay.sourceSequence} → ${replay.sequence}`;
+  badge.title = `该报文由控制面板追加；后端已完成解密、重新加密和回解密校验。源序号 ${replay.sourceSequence}，实际序号 ${replay.sequence}。`;
+  badge.setAttribute("aria-label", badge.title);
+  if (!existing) {
+    const preview = summaryNode.querySelector(".summary-preview");
+    if (preview) summaryNode.insertBefore(badge, preview);
+    else summaryNode.appendChild(badge);
+  }
+}
+
 function ensureCS2RelayStyles() {
   if (document.getElementById && document.getElementById("tcpv-cs2-relay-styles")) return;
   const style = document.createElement("style");
@@ -21809,6 +21868,7 @@ function renderEvents() {
     summary.appendChild(previewWrap);
 
     syncSummaryInsightStrip(summary, ev, summaryText);
+    syncGcloudRequestReplayBadge(summary, ev, summaryText);
 
     if (preview.needsWindowFetch && windowPrefetchBudget > 0 && state.flowId) {
       prefetchEventPayload(state.flowId, eventId);
@@ -21878,6 +21938,11 @@ function renderEvents() {
         syncSummaryTimestampBadge(summary, ev);
         syncSummaryIdfvBadge(summary, ev, summaryText);
         syncSummaryHistoryOpenidBadge(summary, ev, summaryText);
+        syncGcloudRequestReplayBadge(
+          summary,
+          ev,
+          String(ev && ev.summary ? ev.summary : summaryText),
+        );
         syncEventModificationIndicator(
           wrap,
           summary,
@@ -21985,6 +22050,11 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   completion_tracker_unavailable: "完成包跟踪器不可用",
   gcloud_keys_not_ready: "等待 GCloud 密钥",
   gcloud_sequence_missing: "等待 GCloud 序号",
+  gcloud_request_missing: "等待客户端请求",
+  gcloud_request_replay_unavailable: "当前连接不支持请求重发",
+  gcloud_server_key_invalid: "等待 GCloud 服务端密钥",
+  gcloud_sequence_exhausted: "GCloud 序号已到上限",
+  unsupported_gcloud_replay_mode: "不支持的请求重发方式",
   gcloud_constructor_busy: "GCloud 正在构造",
   target_context_changed: "连接已经变化，请刷新",
   gcloud_target_changed: "连接已经变化，请刷新",
@@ -22239,7 +22309,7 @@ function setAccountControlMessage(text, kind = "") {
   node.dataset.kind = String(kind || "");
 }
 
-function accountControlChannelNode(identity, channelKey, channelState, profiles) {
+function accountControlChannelNode(identity, channelKey, channelState, profiles, replayActions = []) {
   const channel = channelState && typeof channelState === "object" ? channelState : {};
   const ready = channel.ready === true;
   const online = channel.online === true;
@@ -22297,6 +22367,44 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles)
     button.disabled = !profileReady || state.accountControl.busy.has(busyKey);
     button.addEventListener("click", () => submitAccountControl(identity, channelKey, key, channel));
     actions.appendChild(button);
+  }
+  if (channelKey === "gcloud") {
+    const replay = channel.request_replay && typeof channel.request_replay === "object"
+      ? channel.request_replay
+      : {};
+    for (const action of Array.isArray(replayActions) ? replayActions : []) {
+      const key = String(action?.key || "");
+      if (!key) continue;
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "account-control-action";
+      button.textContent = String(action?.label || key);
+      const canIncrement = key !== "increment" || replay.can_increment === true;
+      const actionReady = replay.ready === true && canIncrement;
+      const sequence = Number(replay.source_sequence);
+      const sequenceText = Number.isInteger(sequence)
+        ? `0x${sequence.toString(16).padStart(8, "0")}`
+        : "未知";
+      const blockedReason = actionReady
+        ? ""
+        : accountControlReason(
+            key === "increment" && replay.ready === true
+              ? "gcloud_sequence_exhausted"
+              : replay.reason
+          );
+      button.title = [
+        String(action?.description || ""),
+        `最近请求序号=${sequenceText}`,
+        Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
+        blockedReason,
+      ].filter(Boolean).join(" · ");
+      const busyKey = `${identity}|${channelKey}`;
+      button.disabled = !actionReady || state.accountControl.busy.has(busyKey);
+      button.addEventListener("click", () => (
+        submitAccountControl(identity, channelKey, "", channel, key)
+      ));
+      actions.appendChild(button);
+    }
   }
   row.append(stateNode, actions);
   return row;
@@ -22367,7 +22475,13 @@ function renderAccountControlPanel(snapshot) {
     card.appendChild(accountControlChannelNode(identity, "cs2", account.cs2, channels?.cs2?.profiles));
   }
   if (account?.gcloud?.online === true) {
-    card.appendChild(accountControlChannelNode(identity, "gcloud", account.gcloud, channels?.gcloud?.profiles));
+    card.appendChild(accountControlChannelNode(
+      identity,
+      "gcloud",
+      account.gcloud,
+      channels?.gcloud?.profiles,
+      channels?.gcloud?.request_replay_actions,
+    ));
   }
   list.appendChild(card);
 }
@@ -22405,17 +22519,21 @@ async function waitForAccountControlResult(channel, identity, requestId) {
   throw new Error("等待执行结果超时");
 }
 
-async function submitAccountControl(identity, channel, profile, channelState) {
+async function submitAccountControl(identity, channel, profile, channelState, operation = "") {
   const busyKey = `${identity}|${channel}`;
   if (state.accountControl.busy.has(busyKey)) return;
   state.accountControl.busy.add(busyKey);
   renderAccountControlPanel(state.accountControl.snapshot || {});
-  setAccountControlMessage(`正在为 ${identity} 构造 ${channel === "cs2" ? "CS2" : "GCloud"} ${profile}`);
+  const actionLabel = operation === "exact"
+    ? "重发请求"
+    : operation === "increment" ? "序号+1重发" : profile;
+  setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
     let result = await apiPostJson("/api/control/v1/commands", {
       identity,
       channel,
       profile,
+      operation,
       target_token: String(channelState?.target_token || ""),
       target_flow_id: String(channelState?.flow_id || ""),
       target_account: String(channelState?.account || ""),
@@ -22429,11 +22547,11 @@ async function submitAccountControl(identity, channel, profile, channelState) {
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
     ].filter(Boolean).join(" · ") : "";
     setAccountControlMessage(
-      `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${profile}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}`,
+      `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}`,
       ok ? "success" : "error",
     );
   } catch (error) {
-    setAccountControlMessage(`${identity} · ${profile}：${accountControlReason(error.message)}`, "error");
+    setAccountControlMessage(`${identity} · ${actionLabel}：${accountControlReason(error.message)}`, "error");
   } finally {
     state.accountControl.busy.delete(busyKey);
     await refreshAccountControlPanel({ quiet: true });
