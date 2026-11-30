@@ -350,6 +350,52 @@ process.stdout.write(JSON.stringify(gcloudReadableStringsForEvent(event, null)))
             ["【内含福利】2077联动军需加赠20连！", "卡莫纳福利计划"],
         )
 
+    def test_compact_rows_accept_port_scoped_numeric_names_and_transport_labels(self) -> None:
+        source = APP_JS.read_text(encoding="utf-8")
+        functions = "\n".join(
+            _extract_js_function(source, name)
+            for name in (
+                "gcloudReadableTypeName",
+                "gcloudSummaryProducerCommandName",
+                "gcloudTransportCommandDisplay",
+            )
+        )
+        script = f"""
+function readSummaryValue(summary, key) {{
+  const match = String(summary || '').match(new RegExp('(?:^|\\\\s)' + key + '=([^\\\\s]+)'));
+  return match ? match[1] : '';
+}}
+function parseFlexibleInt(value) {{
+  const text = String(value || '');
+  if (/^0x[0-9a-f]+$/i.test(text)) return Number.parseInt(text.slice(2), 16);
+  const parsed = Number.parseInt(text, 10);
+  return Number.isFinite(parsed) ? parsed : null;
+}}
+function formatHexValue(value, width = 0) {{ return `0x${{Number(value).toString(16).padStart(width, '0')}}`; }}
+{functions}
+const login = 'command=0x4013 gcloud_type=CSAccountLoginReqB gcloud_type_source=numeric gcloud_type_confidence=observed';
+const bootstrap = 'command=0x4013 gcloud_type=GCloudPostLoginBootstrapData gcloud_type_source=numeric gcloud_type_confidence=observed_sequence';
+process.stdout.write(JSON.stringify({{
+  login: gcloudSummaryProducerCommandName(login),
+  bootstrap: gcloudSummaryProducerCommandName(bootstrap),
+  untrusted: gcloudSummaryProducerCommandName('gcloud_type=CSFakeReq'),
+  keyReq: gcloudTransportCommandDisplay('0x1001'),
+  controlNtf: gcloudTransportCommandDisplay('0x6002'),
+}}));
+"""
+        completed = subprocess.run(
+            ["node", "--eval", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        rendered = json.loads(completed.stdout)
+        self.assertEqual(rendered["login"], "CSAccountLoginReq")
+        self.assertEqual(rendered["bootstrap"], "GCloudPostLoginBootstrapData")
+        self.assertEqual(rendered["untrusted"], "")
+        self.assertEqual(rendered["keyReq"], "0x1001 · 密钥协商请求")
+        self.assertEqual(rendered["controlNtf"], "0x6002 · 服务端控制通知")
+
     def test_frontend_renders_known_uagame_opcode_as_readable_type(self) -> None:
         source = APP_JS.read_text(encoding="utf-8")
         map_start = source.index("const GCLOUD_UAGAME_OPCODE_NAMES = new Map(")

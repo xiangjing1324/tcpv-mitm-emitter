@@ -8785,6 +8785,41 @@ function gcloudCommandNameForEvent(ev, summaryText = "") {
   return value;
 }
 
+function gcloudSummaryProducerCommandName(summaryText = "") {
+  const summary = String(summaryText || "");
+  const observationVerified = readSummaryValue(
+    summary,
+    "gcloud_observation_command_names_verified",
+  ) === "1";
+  const observationName = readSummaryValue(summary, "gcloud_observation_command");
+  if (observationVerified && observationName) {
+    return gcloudReadableTypeName(observationName);
+  }
+  // The 17500 numeric producer emits an exact port-scoped mapping through
+  // gcloud_type rather than the DFM observation-policy fields.  Accept only
+  // producer-owned numeric/shape decisions; never revive legacy text scans.
+  const source = readSummaryValue(summary, "gcloud_type_source");
+  const confidence = readSummaryValue(summary, "gcloud_type_confidence");
+  const producerName = readSummaryValue(summary, "gcloud_type");
+  if (["numeric", "shape"].includes(source) && producerName && confidence !== "unknown") {
+    return gcloudReadableTypeName(producerName);
+  }
+  return "";
+}
+
+function gcloudTransportCommandDisplay(commandText = "") {
+  const command = parseFlexibleInt(commandText);
+  const labels = new Map([
+    [0x1001, "密钥协商请求"],
+    [0x1002, "密钥协商响应"],
+    [0x2001, "加密控制请求"],
+    [0x2002, "加密控制响应"],
+    [0x6002, "服务端控制通知"],
+  ]);
+  const label = labels.get(command) || "";
+  return label ? `${formatHexValue(command, 4)} · ${label}` : "";
+}
+
 function gcloudEventClass(ev) {
   if (!ev || typeof ev !== "object") return "other";
   const summary = String(ev.summary || "");
@@ -8792,14 +8827,16 @@ function gcloudEventClass(ev) {
   // This is a summary-only display statistic, not a second semantic policy.
   // Legacy gcloud_type came from a raw-text scan and cannot prove a command.
   const category = readSummaryValue(summary, "gcloud_observation_category");
-  const name = readSummaryValue(summary, "gcloud_observation_command_names_verified") === "1"
-    ? readSummaryValue(summary, "gcloud_observation_command")
-    : "";
+  const name = gcloudSummaryProducerCommandName(summary);
+  const focus = readSummaryValue(summary, "gcloud_focus");
   // Evidence retention (modified/error) is independent of command identity.
   // A verified ACE name still belongs in ACE filters after a rewrite; never
   // recover it from legacy text scans or by decoding the body in this path.
   const aceKind = gcloudAceCommandKind(name);
   if (aceKind) return aceKind;
+  if (["login_req", "login_res"].includes(focus) || /^CSAccountLogin(?:Req|Res)/i.test(name)) {
+    return "account_login";
+  }
   // These are fixed-offset reports from complete decrypted record headers.
   // Never classify by finding 010a00 inside preview/ciphertext/business text.
   if (readSummaryValue(summary, "crypto") === "decrypted"
@@ -11121,10 +11158,15 @@ function buildCompactGcloudSummaryStrip(ev, summaryText = "") {
   const summary = String(summaryText || (ev && ev.summary) || "");
   const category = readSummaryValue(summary, "gcloud_observation_category");
   const command = readSummaryValue(summary, "command");
-  const name = readSummaryValue(summary, "gcloud_observation_command");
-  const verified = readSummaryValue(summary, "gcloud_observation_command_names_verified") === "1";
+  const name = gcloudSummaryProducerCommandName(summary);
   // Static name translation only; never fetch/decode a body to label a row.
-  const text = verified && name ? gcloudCommandDisplay(name) : [command, category || "命令未确认"].filter(Boolean).join(" · ");
+  const transportDisplay = gcloudTransportCommandDisplay(command);
+  const unknownLabel = parseFlexibleInt(command) === 0x4013
+    ? "业务命令未确认"
+    : "命令未确认";
+  const text = name
+    ? gcloudCommandDisplay(name)
+    : transportDisplay || [command, category || unknownLabel].filter(Boolean).join(" · ");
   if (!text) return null;
   const strip = document.createElement("span");
   strip.className = "summary-insights";
