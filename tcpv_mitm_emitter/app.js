@@ -22549,8 +22549,8 @@ async function revealGcloudRequestReplayReceipt(flowId, requestId) {
   const receipt = String(requestId || "").trim();
   if (!targetFlowId || !receipt) return false;
 
-  for (let attempt = 0; attempt < 20; attempt += 1) {
-    await loadFlows(false);
+  for (let attempt = 0; attempt < 160; attempt += 1) {
+    if (attempt === 0 || attempt % 8 === 0) await loadFlows(false);
     const targetExists = state.flows.some(
       item => String(item?.account || "") === targetFlowId
     );
@@ -22570,12 +22570,16 @@ async function revealGcloudRequestReplayReceipt(flowId, requestId) {
         renderEvents();
         const node = findEventNodeById(state.replayReceiptEventId);
         if (node) {
+          if (!node.open) {
+            const summary = node.querySelector("summary");
+            if (summary && typeof summary.click === "function") summary.click();
+          }
           node.scrollIntoView({ behavior: "smooth", block: "center" });
         }
         return true;
       }
     }
-    await new Promise(resolve => window.setTimeout(resolve, 100));
+    await new Promise(resolve => window.setTimeout(resolve, 250));
   }
   return false;
 }
@@ -22613,6 +22617,18 @@ async function submitAccountControl(identity, channel, profile, channelState, op
       `${identity} · ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}：${accountControlReason(result?.reason || result?.status)}${metadataReceipt ? ` · ${metadataReceipt}` : ""}${replayReceipt}`,
       ok ? "success" : "error",
     );
+    if (ok && isReplay && result?.request_id) {
+      const revealed = await revealGcloudRequestReplayReceipt(
+        String(channelState?.flow_id || ""),
+        String(result.request_id),
+      );
+      setAccountControlMessage(
+        revealed
+          ? `${identity} · GCloud ${actionLabel}：已完成并展开对应 Preview`
+          : `${identity} · GCloud ${actionLabel}：仍在等待对应轻量上报`,
+        "success",
+      );
+    }
   } catch (error) {
     setAccountControlMessage(`${identity} · ${actionLabel}：${accountControlReason(error.message)}`, "error");
   } finally {

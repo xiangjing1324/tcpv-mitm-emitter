@@ -18,9 +18,9 @@ class GCloudRequestReplayRevealTests(unittest.TestCase):
         end = source.index("async function submitAccountControl(", start)
         functions = source[start:end]
         script = r'''
-const calls = {load: 0, select: [], render: 0, scroll: 0};
+const calls = {load: 0, select: [], render: 0, expand: 0, scroll: 0};
 const state = {
-  flowId: "old-flow", flows: [], events: [], replayReceiptEventId: "",
+  flowId: "old-flow", flows: [], events: [], replayReceiptEventId: "", expandedIds: new Set(),
 };
 const GCLOUD_INITIAL_DRAIN_PAGES = 16;
 const window = {setTimeout(resolve) { resolve(); }};
@@ -39,9 +39,17 @@ async function selectFlow(flowId) {
 async function syncLatestEvents() {}
 function getEventId(event) { return event.id; }
 function renderEvents() { calls.render += 1; }
+const eventNode = {
+  open: false,
+  querySelector(selector) {
+    if (selector !== "summary") return null;
+    return {click() { calls.expand += 1; eventNode.open = true; }};
+  },
+  scrollIntoView() { calls.scroll += 1; },
+};
 function findEventNodeById(eventId) {
   if (eventId !== "event-42") return null;
-  return {scrollIntoView() { calls.scroll += 1; }};
+  return eventNode;
 }
 '''+functions+r'''
 (async () => {
@@ -59,6 +67,7 @@ function findEventNodeById(eventId) {
         self.assertTrue(payload["visible"])
         self.assertEqual(payload["calls"]["select"], ["target-flow"])
         self.assertEqual(payload["calls"]["render"], 1)
+        self.assertEqual(payload["calls"]["expand"], 1)
         self.assertEqual(payload["calls"]["scroll"], 1)
         self.assertEqual(payload["state"]["replayReceiptEventId"], "event-42")
 
@@ -76,8 +85,9 @@ function findEventNodeById(eventId) {
         start = source.index("async function submitAccountControl(")
         end = source.index("async function tick()", start)
         function = source[start:end]
-        self.assertNotIn("await revealGcloudRequestReplayReceipt(", function)
+        self.assertIn("await revealGcloudRequestReplayReceipt(", function)
         self.assertIn("已复制最近请求并等待下一条轻量上报", function)
+        self.assertIn("已完成并展开对应 Preview", function)
 
 
 if __name__ == "__main__":
