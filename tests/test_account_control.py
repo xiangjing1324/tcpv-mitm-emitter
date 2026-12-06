@@ -56,6 +56,52 @@ class _ControlRuntime:
 
 class AccountControlTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
+    def test_summary_shows_gcloud_resource_gates_and_cs2_template_copy_mode(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        script = r'''
+const document = {createElement(tag) { return {
+  tag, children: [], append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); }, addEventListener() {},
+}; }};
+const state = {accountControl: {busy: new Set()}};
+const accountControlReason = reason => ({
+  resource_archive_unavailable: "等待完整资源归档",
+  resource_metadata_incomplete: "等待资源元数据",
+}[reason] || String(reason));
+const submitAccountControl = () => {};
+'''+source[start:end]+r'''
+const profiles = ["v_tl", "cp", "ds", "qs"].map(key => ({key, resource_name: `mrpcs_${key}.data`}));
+const gcloud = accountControlChannelNode("alice", "gcloud", {
+  online: true, ready: true, reason: "partial_ready",
+  profile_states: {
+    v_tl: {ready: true, reason: "ready"},
+    cp: {ready: false, reason: "resource_archive_unavailable"},
+    ds: {ready: false, reason: "resource_metadata_incomplete"},
+    qs: {ready: false, reason: "resource_archive_unavailable"},
+  },
+}, profiles);
+const gcloudReason = gcloud.children[0].children[1].textContent;
+if (!gcloudReason.includes("可用 v_tl") || !gcloudReason.includes("cp 等待完整资源归档")
+  || !gcloudReason.includes("ds 等待资源元数据")) process.exit(2);
+if (gcloud.children[1].children[0].disabled || !gcloud.children[1].children[1].disabled) process.exit(3);
+const cs2 = accountControlChannelNode("alice", "cs2", {
+  online: true, ready: true, reason: "ready",
+  profile_states: {cp: {ready: true, reason: "ready"}},
+}, [{key: "cp", resource_name: "mrpcs_cp.data", report_code: "0x010a0035"}]);
+const cp = cs2.children[1].children[0];
+if (cp.disabled || !cp.title.includes("仅替换AccountID") || !cp.title.includes("不依赖归档")) process.exit(4);
+process.stdout.write(JSON.stringify({gcloudReason, cpTitle: cp.title}));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script], check=True, capture_output=True, text=True,
+        )
+        rendered = json.loads(result.stdout)
+        self.assertIn("cp 等待完整资源归档", rendered["gcloudReason"])
+        self.assertIn("仅替换AccountID", rendered["cpTitle"])
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
     def test_gcloud_next_light_button_shows_verified_request_sequence(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function accountControlChannelNode(")

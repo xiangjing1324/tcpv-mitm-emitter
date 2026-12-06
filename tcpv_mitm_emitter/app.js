@@ -22036,6 +22036,10 @@ function renderEvents() {
 const ACCOUNT_CONTROL_REASON_LABELS = {
   ready: "可操作",
   partial_ready: "部分按钮可操作",
+  construction_unavailable: "资源数据不足，暂无可操作按钮",
+  response_template_missing: "等待0035描述符模板",
+  resource_archive_unavailable: "等待完整资源归档",
+  resource_metadata_incomplete: "等待资源元数据",
   queued: "已提交",
   building: "正在构造",
   delivered: "已注入",
@@ -22340,8 +22344,18 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
   const enabledProfiles = (Array.isArray(profiles) ? profiles : [])
     .map(profile => String(profile?.key || ""))
     .filter(key => key && profileStates?.[key]?.ready === true);
-  reason.textContent = channel.reason === "partial_ready" && enabledProfiles.length
-    ? `${enabledProfiles.join(" / ")} 可操作；其余${accountControlReason("increment_context_missing")}`
+  const blockedProfiles = (Array.isArray(profiles) ? profiles : [])
+    .map(profile => {
+      const key = String(profile?.key || "");
+      const profileState = profileStates?.[key];
+      if (!key || profileState?.ready === true) return "";
+      return `${key} ${accountControlReason(profileState?.reason || channel.reason)}`;
+    })
+    .filter(Boolean);
+  const hasMixedConstructionState = ["partial_ready", "construction_unavailable"]
+    .includes(String(channel.reason || ""));
+  reason.textContent = hasMixedConstructionState && blockedProfiles.length
+    ? `${enabledProfiles.length ? `可用 ${enabledProfiles.join(" / ")}；` : ""}等待 ${blockedProfiles.join("；")}`
     : `${online ? "在线 · " : ""}${accountControlReason(channel.reason)}`;
   stateNode.append(title, reason);
 
@@ -22359,15 +22373,18 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       ? profileState.ready === true
       : ready;
     const blockedReason = profileReady ? "" : accountControlReason(profileState?.reason || channel.reason);
+    const cs2DescriptorCopy = channelKey === "cs2" && ["cp", "ds", "qs"].includes(key);
     button.title = [
       `${String(profile?.resource_name || key)} · ${String(profile?.report_code || "")}`,
-      ...(Array.isArray(profile?.resources) ? profile.resources : []).map(resource => [
+      ...(cs2DescriptorCopy
+        ? ["复制0035描述符模板 · 仅替换AccountID · 不依赖归档"]
+        : (Array.isArray(profile?.resources) ? profile.resources : []).map(resource => [
         `${String(resource.resource_name || key)} CRC=${String(resource.archive_crc32 || "未知")}`,
         Number(resource.archive_length) > 0 ? `${Number(resource.archive_length)}B` : "长度未观察",
         `字段B=${String(resource.opaque_b || "未知")} (${resource.opaque_b_source === "natural_0057" ? "真实0057" : "静态回退"})`,
         `更新代次=${Number(resource.generation || 0)}`,
         resource.file_verified ? `文件已校验 SHA256=${String(resource.archive_sha256 || "")}` : "尚无完整文件缓存",
-      ].join(" · ")),
+      ].join(" · "))),
       blockedReason,
     ].filter(Boolean).join(" · ");
     const busyKey = `${identity}|${channelKey}`;
