@@ -18854,6 +18854,10 @@ function cs2SummaryDisplaySource(ev) {
   if (verified && Number(ev.full_len) > 0 && (ev.full_pfx || ev.full_pay)) {
     return {payloadKey: "full_pay", prefixKey: "full_pfx", length: Number(ev.full_len), label: "应用明文"};
   }
+  const direct = cs2VerifiedApplicationView(ev);
+  if (direct?.uncompressed) {
+    return {payloadKey: "pay", prefixKey: "pfx", length: direct.bytes.length, label: "应用明文（未压缩）"};
+  }
   if (Number(ev.raw_len) > 0 && (ev.raw_pfx || ev.raw_pay)) {
     const handshakeVerified = analysis?.handshake_verification?.status === "verified"
       || /(?:^|\s)handshake_verify=c8_(?:rsa_exact_match|business_crc)(?:\+s8_observed)?(?=\s|$)/
@@ -19048,12 +19052,12 @@ function cs2CompactReportCounts(ev, summaryText) {
   const count = (code) => counts.set(code, (counts.get(code) || 0) + 1);
   const summary = String(summaryText || ev?.summary || "");
   const analysis = isCSChannel2Event(ev) ? ev.analysis : null;
-  const view = analysis?.plaintext_presentation;
+  const view = analysis?.plaintext_presentation || cs2VerifiedApplicationView(ev)?.presentation;
   if (analysis?.crypto?.decrypt_status === "crc_validated"
       && analysis?.validation?.crc_match === true && cs2ValidPlaintextPresentation(view)) {
     for (const node of view.root.children || []) {
       if (!/^node\[\d+\]$/.test(node.name)) continue;
-      const code = cs2ReportCode(node);
+      const code = cs2ReportCode(node) || cs2ReportCode(cs2SharedPayloadNode(node));
       if (code) count(code);
     }
     return { counts, partial: false };
@@ -19098,10 +19102,18 @@ function cs2HasSavedPlaintext(ev, summaryText = "") {
   if (isCSChannel2Event(ev)) {
     return ev.analysis.crypto?.decrypt_status === "crc_validated"
       && ev.analysis.validation?.crc_match === true
-      && !!ev.analysis.plaintext_presentation;
+      && (!!ev.analysis.plaintext_presentation || !!cs2VerifiedApplicationView(ev));
   }
   return /(?:^|\s)status=(?:decoded|fragment_reassembled)(?=\s|$)/
     .test(String(summaryText || ev?.summary || ""));
+}
+
+function cs2NeedsSavedPreview(ev, summaryText = "") {
+  // A compact unsupported-envelope summary only requests the existing detail
+  // read. It never establishes plaintext or authorizes a protocol operation.
+  return cs2HasSavedPlaintext(ev, summaryText)
+    || (cs2IsModificationRow(ev, summaryText)
+      && /(?:^|\s)status=unsupported_envelope(?=\s|$)/.test(String(summaryText || ev?.summary || "")));
 }
 
 const cs2SavedPreviewCache = new WeakMap();
@@ -19115,7 +19127,7 @@ let cs2ReportFilterRenderTimer = 0;
 
 function cs2GetSavedPreview(ev) {
   if (cs2SavedPreviewCache.has(ev)) return cs2SavedPreviewCache.get(ev);
-  if (!ev.full_pay || !isCSChannel2Event(ev) || !cs2HasSavedPlaintext(ev)) return undefined;
+  if ((!ev.full_pay && !ev.pay) || !isCSChannel2Event(ev) || !cs2HasSavedPlaintext(ev)) return undefined;
   const metadata = cs2SavedPreviewMetadata(ev);
   cs2SavedPreviewCache.set(ev, metadata);
   return metadata;
@@ -19125,7 +19137,7 @@ function cs2EventMatchesReport(ev, code, pending) {
   if (!cs2IsModificationRow(ev)) return false;
   const metadata = cs2GetSavedPreview(ev);
   if (metadata) return metadata.outer.has(code) || metadata.inner.has(code);
-  if (metadata === null || !cs2HasSavedPlaintext(ev)) return false;
+  if (metadata === null || !cs2NeedsSavedPreview(ev)) return false;
   if (cs2CompactReportCounts(ev).counts.has(code)) return true;
   if (pending) pending.push(ev);
   return false;
@@ -19177,6 +19189,14 @@ function cs2LoadSavedPreview(ev, chip = null, item = null) {
   cs2PreviewInFlight.add(ev);
   fetchEventPayload(flow, getEventId(ev)).then(detail => {
     if (flow !== state.flowId || generation !== state.syncToken) return;
+    if (cs2VerifiedApplicationView(detail)?.uncompressed) {
+      applyEventPayloadDetail(ev, detail);
+      ev.__tcpvPayloadDetailFetched = true;
+      // Reuse the existing hydrated-summary lifecycle: collapsing or
+      // repainting the list must not discard its verified preview source.
+      ev.__tcpvSummaryHydrated = true;
+      schedulePreviewOffsetRender();
+    }
     cs2SavedPreviewCache.set(ev, cs2SavedPreviewMetadata(detail));
     if (chip) cs2RefreshWatchedRow(chip, item);
   }).catch(() => {
@@ -19262,7 +19282,7 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
     innerChip.title = `已校验内层：${values.join(" · ")}`;
     strip.appendChild(innerChip);
   }
-  if (saved === undefined && cs2HasSavedPlaintext(ev, summary)) cs2WatchSavedPreview(chip, ev, summaryText);
+  if (saved === undefined && cs2NeedsSavedPreview(ev, summary)) cs2WatchSavedPreview(chip, ev, summaryText);
   if (saved?.files.length) {
     for (const [index, filename] of saved.files.slice(0, 2).entries()) {
       const fileChip = document.createElement("span");
@@ -19373,12 +19393,42 @@ function cs2BeforePlaintextPresentation(analysis, beforeBytes) {
 }
 
 function cs2VerifiedApplicationBytes(ev) {
+  return cs2VerifiedApplicationView(ev)?.bytes || [];
+}
+
+function cs2VerifiedApplicationView(ev) {
   const analysis = ev?.analysis;
   const plaintext = analysis?.plaintext_presentation;
   if (!isCSChannel2Event(ev) || analysis.crypto?.decrypt_status !== "crc_validated"
-      || analysis.validation?.crc_match !== true) return [];
+      || analysis.validation?.crc_match !== true) return null;
   const bytes = cs2PlaintextBytes(ev, plaintext, analysis);
-  return bytes.length && cs2ValidPlaintextPresentation(plaintext, bytes) ? bytes : [];
+  if (bytes.length && cs2ValidPlaintextPresentation(plaintext, bytes)) {
+    return {bytes, presentation: plaintext, uncompressed: false};
+  }
+  // Display-only interpretation of the native CRC-validated wrapper. Keep all
+  // producer mappings/statuses and wire buffers unchanged: callers that route,
+  // rebuild or send packets must never consume a synthetic producer event.
+  const mapping = analysis.display_mapping || {};
+  const expected = Number(analysis.validation.decrypted_wrapper_length);
+  if (mapping.pay !== "crc_validated_decrypted_wrapper" || mapping.full_pay !== "unavailable"
+      || analysis.validation.display_status !== "unsupported_envelope"
+      || analysis.compression?.status !== "unsupported_envelope"
+      || analysis.mutation?.modified !== false || analysis.mutation?.wire_mutated !== false
+      || !Number.isSafeInteger(expected) || expected < 23 || expected > 2 * 1024 * 1024
+      || Number(ev.len) !== expected || !ev.pay) return null;
+  const direct = b64ToBytes(String(ev.pay));
+  if (direct.length !== expected || ![3, 4].includes(direct[0])) return null;
+  const presentation = cs2PlaintextPresentationFromBytes(direct);
+  if (!['single-item', 'batch-items'].includes(presentation.layout)
+      || !cs2ValidPlaintextPresentation(presentation, direct)) return null;
+  // The existing display parser permits opaque layouts. Do not promote those
+  // to this known direct-message path, including subtype/length mismatches.
+  const items = presentation.root.children.filter(node => /^node\[\d+\]$/.test(node.name));
+  if (!items.length || items.some(node => {
+    const head = node.children.find(child => child.name === "应用项头");
+    return !head || direct[head.offset] !== 3 || direct[head.offset + 1] !== 4;
+  })) return null;
+  return {bytes: direct, presentation, uncompressed: true};
 }
 
 function cs2NodeRange(node, bytes) {
@@ -20412,9 +20462,10 @@ function cs2VerifiedNestedRecord(node, outer) {
 }
 
 function cs2SavedPreviewMetadata(ev) {
-  const bytes = cs2VerifiedApplicationBytes(ev);
-  if (!bytes.length) return null;
-  const view = ev.analysis.plaintext_presentation;
+  const application = cs2VerifiedApplicationView(ev);
+  if (!application) return null;
+  const bytes = application.bytes;
+  const view = application.presentation;
   const {counts: outer} = cs2CompactReportCounts(ev);
   const inner = new Map();
   const files = new Map();
@@ -20447,6 +20498,16 @@ function cs2SavedPreviewMetadata(ev) {
   };
   collectFiles(view.root);
   for (const node of view.root.children || []) {
+    if (application.uncompressed && /^node\[\d+\]$/.test(node.name)) {
+      const raw = cs2NodeRange(cs2SharedPayloadNode(node), bytes);
+      // Reuse the same bounded, CRC-checked inner decoder as the detail panel.
+      const innerBytes = cs2SharedDeepestVerifiedBytes(raw);
+      if (innerBytes.length && (innerBytes.length !== raw.length
+          || innerBytes.some((byte, index) => byte !== raw[index]))) {
+        const code = "0x" + innerBytes.slice(6, 10).map(byte => byte.toString(16).padStart(2, "0")).join("");
+        addLayer(code, innerBytes.length, innerBytes, null);
+      }
+    }
     if (node.tersafe_layers?.schema === "tcpv.tersafe.layers.v1") {
       for (const layer of node.tersafe_layers.layers || []) {
         if (layer.kind === "structural" || (layer.kind === "decrypted" && /^0x[\da-f]{8}$/i.test(layer.crc32 || ""))) {
@@ -20658,8 +20719,9 @@ function cs2HandshakeComponent(analysis) {
 function buildCSChannel2Panel(ev) {
   if (!isCSChannel2Event(ev)) return null;
   const analysis = ev.analysis;
-  const plaintext = analysis.plaintext_presentation || {};
-  const after = cs2VerifiedApplicationBytes(ev);
+  const application = cs2VerifiedApplicationView(ev);
+  const plaintext = application?.presentation || {};
+  const after = application?.bytes || [];
   const verified = after.length > 0;
   const handshakeVerification = analysis.handshake_verification || {};
   const handshakeVerified = handshakeVerification.status === "verified";

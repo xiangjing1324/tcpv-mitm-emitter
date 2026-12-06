@@ -12,6 +12,7 @@ def test_report_filter_uses_every_saved_node_and_ignores_unverified_data() -> No
         "normalizeCS2ReportFilter", "isCSChannel2Event", "cs2IsModificationRow",
         "cs2HasSavedPlaintext", "cs2ValidPlaintextPresentation", "cs2ValidCoordinateTree",
         "cs2PlaintextBytes", "cs2VerifiedApplicationBytes", "cs2ReportCode",
+        "cs2VerifiedApplicationView", "cs2NeedsSavedPreview",
         "cs2CompactReportCounts", "cs2SavedPreviewMetadata", "cs2GetSavedPreview",
         "cs2EventMatchesReport",
     ))
