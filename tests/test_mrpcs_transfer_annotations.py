@@ -827,15 +827,34 @@ def test_mrpcs_business_role_requires_outbound_antidata_and_named_report(
         for name in (
             "isMrpcsResourceFilename",
             "verifiedUagameMrpcsResourceEvidence",
+            "uagameMrpcsResourcePresenceState",
             "inspectMrpcsEvent",
         )
     )
     program = f"""
 function isVerifiedMrpcsTransferSummary(ev) {{ return ev.verifiedTransfer === true; }}
-function analyzeGcloudEvent(ev) {{ return {{ report: ev.report, name: ev.currentName, uagameResource: ev.currentResource || null }}; }}
+function resourceProto(present) {{
+  return {{
+    uagameBody: true, sourceComplete: true, ok: true,
+    nodes: present
+      ? [{{ field: 4, wire: 2, childOk: true, children: [{{ field: 25, wire: 2 }}] }}]
+      : [],
+  }};
+}}
+function analyzeGcloudEvent(ev) {{
+  return {{
+    report: ev.report, name: ev.currentName,
+    uagameResource: ev.currentResource || null,
+    proto: resourceProto(ev.currentTuplePresent === true || !!ev.currentResource),
+  }};
+}}
 function analyzeGcloudBeforeVariant(ev) {{
   return ev.beforeReport || ev.beforeResource
-    ? {{ report: ev.beforeReport, name: ev.beforeName, uagameResource: ev.beforeResource || null }}
+    ? {{
+        report: ev.beforeReport, name: ev.beforeName,
+        uagameResource: ev.beforeResource || null,
+        proto: resourceProto(!!ev.beforeResource),
+      }}
     : null;
 }}
 function collectMrpcsEventPayloadObservation(info) {{
@@ -870,6 +889,7 @@ const removed = inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'gcloud_4013',
 if (!removed || !removed.directResource || !removed.directResource.removed || removed.currentNames.length || removed.beforeNames[0] !== resource.name) throw new Error('before-only verified resource was not retained as removed/pre-state');
 const badCrc = {{ ...resource, actualCrc: resource.actualCrc ^ 1, crcMatch: false }};
 if (inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'gcloud_4013', report: null, currentName: '', currentResource: badCrc }}) !== null) throw new Error('bad-CRC UAGame tuple became a direct resource');
+if (inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'gcloud_4013', report: null, currentName: '', currentResource: badCrc, beforeResource: resource }}) !== null) throw new Error('present bad-CRC current tuple was mislabeled as removed');
 const transferWins = inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'ace_transfer', report: null, currentName: '', currentResource: resource, verifiedTransfer: true }});
 if (!transferWins || transferWins.directResource || !transferWins.summaryVerifiedTransfer) throw new Error('real 005f transfer evidence was replaced by direct-resource classification');
 console.log(JSON.stringify({{ ok: true }}));

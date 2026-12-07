@@ -272,6 +272,12 @@ console.log(JSON.stringify({structured:isUagameGcloudMeta(meta[0]),unknown:gclou
             },
             {
                 "dir": 0, "pay": base64.b64encode(b"CSAccountLoginReq").decode(),
+                "summary": base + " direction=outbound gcloud_opcode=0x108000001"
+                " gcloud_type=CSAccountLoginReq gcloud_type_source=uagame_opcode"
+                " gcloud_type_confidence=observed gcloud_focus=login_req",
+            },
+            {
+                "dir": 0, "pay": base64.b64encode(b"CSAccountLoginReq").decode(),
                 "summary": base + " direction=outbound gcloud_opcode=0x08000001",
             },
         ]

@@ -5888,7 +5888,9 @@ function gcloudCommandDisplay(value) {
 }
 
 function uagameObservedSummaryTypeMatches(direction, opcode, typeName, focus) {
-  const key = `${String(direction || "").toLowerCase()}|${Number(opcode) >>> 0}`;
+  const numericOpcode = Number(opcode);
+  if (!Number.isInteger(numericOpcode) || numericOpcode < 0 || numericOpcode > 0xffffffff) return false;
+  const key = `${String(direction || "").toLowerCase()}|${numericOpcode}`;
   const expected = {
     "outbound|134217729": ["CSAccountLoginReq", "login_req"], // 0x08000001
     "outbound|134217734": ["CSAccountLoginReq", "login_req"], // 0x08000006, strict reconnect profile
@@ -16943,6 +16945,26 @@ function verifiedUagameMrpcsResourceEvidence(value) {
   };
 }
 
+function uagameMrpcsResourcePresenceState(info) {
+  if (!info || typeof info !== "object") return "unknown";
+  if (info.uagameResource && typeof info.uagameResource === "object") return "present";
+  const proto = info.proto && typeof info.proto === "object" ? info.proto : null;
+  if (!proto || !proto.uagameBody || !proto.sourceComplete || !proto.ok || !Array.isArray(proto.nodes)) {
+    return "unknown";
+  }
+  const roots = proto.nodes.filter((node) => node && Number(node.field) === 4);
+  if (roots.length === 0) return "absent";
+  let fullyInspected = true;
+  for (const root of roots) {
+    if (Number(root.wire) !== 2 || root.childOk !== true || !Array.isArray(root.children)) {
+      fullyInspected = false;
+      continue;
+    }
+    if (root.children.some((node) => node && Number(node.field) === 25)) return "present";
+  }
+  return fullyInspected ? "absent" : "unknown";
+}
+
 function extractMrpcsWrapperName(byteValues) {
   const bytes = Array.isArray(byteValues) ? byteValues : [];
   if (bytes.length < 7 || readBe16(bytes, 0) !== 1) return "";
@@ -17363,6 +17385,7 @@ function inspectMrpcsEvent(ev) {
   const currentResource = verifiedUagameMrpcsResourceEvidence(
     info && info.uagameResource,
   );
+  const currentResourcePresence = uagameMrpcsResourcePresenceState(info);
   const current = collectMrpcsEventPayloadObservation(info, ev.pay);
   const beforeInfo = analyzeGcloudBeforeVariant(ev, summaryText);
   const beforeResource = verifiedUagameMrpcsResourceEvidence(
@@ -17372,16 +17395,17 @@ function inspectMrpcsEvent(ev) {
   const directResource = !summaryVerifiedTransfer
     && gcloudEventClass(ev) === "gcloud_4013"
     && Number(ev.dir) === 1
-    && (currentResource || beforeResource)
+    && (currentResource || (currentResourcePresence === "absent" && beforeResource))
     ? {
         current: currentResource,
         before: beforeResource,
-        removed: !currentResource && !!beforeResource,
+        removed: !currentResource && currentResourcePresence === "absent" && !!beforeResource,
       }
     : null;
   // A 20001 resource-shaped row is never a timed 005f reference.  It becomes
   // a direct resource only after the exact tuple/length/ZIP/CRC proof above;
-  // malformed or partial variants stay unannotated.
+  // malformed or partial current variants stay unannotated, even when before
+  // was valid.  "Removed" requires a complete parse that proves f4.f25 absent.
   if (gcloudEventClass(ev) === "gcloud_4013" && !directResource) return null;
   if (
     current.names.length <= 0 && !current.chunk
