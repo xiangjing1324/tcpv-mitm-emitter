@@ -723,6 +723,7 @@ def test_mrpcs_observer_reads_all_verified_carriers_without_mutating_names(
             "isMrpcsResourceFilename",
             "extractMrpcsResourceNames",
             "mrpcsNamedTssReport",
+            "verifiedUagameMrpcsResourceEvidence",
             "collectMrpcsLayerObservation",
             "collectMrpcsInfoObservation",
         )
@@ -762,7 +763,12 @@ const info = {{
   command: {{ carrier: {{ payload: Array.from(Buffer.from(carrierName, 'ascii')) }} }},
   protoBytes: [...new Array(9000).fill(0), ...Array.from(Buffer.from(protoName, 'ascii'))],
   bytes: [0xfe, ...Array.from(Buffer.from(rawName, 'ascii'))],
-  uagameResource: {{ name: hintName }},
+  uagameResource: {{
+    name: hintName, path: 'f4.f25', resourceId: 22,
+    zipLength: 29924, declaredZipLength: 29924,
+    wireCrc: 0xe0d241c1, actualCrc: 0xe0d241c1, crcMatch: true,
+    entry: {{ name: 'unzipmrpcs.data', size: 116711, crc: 0x12345678 }},
+  }},
 }};
 const observed = collectMrpcsInfoObservation(info);
 const actual = new Set(observed.names);
@@ -816,11 +822,22 @@ def test_mrpcs_business_role_requires_outbound_antidata_and_named_report(
     tmp_path: Path,
 ) -> None:
     source = APP_JS.read_text(encoding="utf-8")
-    function = _extract_function(source, "inspectMrpcsEvent")
+    functions = "\n\n".join(
+        _extract_function(source, name)
+        for name in (
+            "isMrpcsResourceFilename",
+            "verifiedUagameMrpcsResourceEvidence",
+            "inspectMrpcsEvent",
+        )
+    )
     program = f"""
-function isVerifiedMrpcsTransferSummary() {{ return false; }}
-function analyzeGcloudEvent(ev) {{ return {{ report: ev.report, name: ev.currentName }}; }}
-function analyzeGcloudBeforeVariant(ev) {{ return ev.beforeReport ? {{ report: ev.beforeReport, name: ev.beforeName }} : null; }}
+function isVerifiedMrpcsTransferSummary(ev) {{ return ev.verifiedTransfer === true; }}
+function analyzeGcloudEvent(ev) {{ return {{ report: ev.report, name: ev.currentName, uagameResource: ev.currentResource || null }}; }}
+function analyzeGcloudBeforeVariant(ev) {{
+  return ev.beforeReport || ev.beforeResource
+    ? {{ report: ev.beforeReport, name: ev.beforeName, uagameResource: ev.beforeResource || null }}
+    : null;
+}}
 function collectMrpcsEventPayloadObservation(info) {{
   return info && info.report
     ? {{ names: [info.name], namedRecords: [{{ reportCode: info.report, names: [info.name] }}], chunk: null }}
@@ -830,7 +847,7 @@ function normalizeMrpcsNames(values) {{ return Array.from(new Set((values || [])
 function gcloudEventClass(ev) {{ return ev.eventClass; }}
 function getEventId(ev) {{ return ev.id; }}
 const state = {{ flowId: 'flow' }};
-{function}
+{functions}
 const base = {{ id: 'event', ts: 1, cid: 'cid', len: 62, dir: 0, eventClass: 'ace_antidata', summary: '', currentName: 'mrpcs_i_v_tl.data' }};
 if (inspectMrpcsEvent({{ ...base, report: 0x010a005b }}).businessRole !== 'request_005b') throw new Error('005b resource request was not classified');
 if (inspectMrpcsEvent({{ ...base, report: 0x010a0061 }}).businessRole !== 'alias_request_0061') throw new Error('0061 alias request was not classified');
@@ -840,6 +857,21 @@ if (inspectMrpcsEvent({{ ...base, report: 0x010a0056 }}).businessRole !== 'refer
 const mixed = inspectMrpcsEvent({{ ...base, report: 0x010a0061, beforeReport: 0x010a005b, beforeName: 'mrpcs_i_v_ic.data' }});
 if (mixed.businessRole !== 'alias_request_0061' || JSON.stringify(mixed.businessNames) !== JSON.stringify(['mrpcs_i_v_tl.data'])) throw new Error('before 005b overrode the current 0061 record');
 if (JSON.stringify(mixed.reportCodes) !== JSON.stringify([0x010a0061]) || JSON.stringify(mixed.beforeReportCodes) !== JSON.stringify([0x010a005b])) throw new Error('current/before report evidence was merged');
+const resource = {{
+  name: 'mrpcs-uam-ios-167.data', path: 'f4.f25', resourceId: 22,
+  zipLength: 29924, declaredZipLength: 29924,
+  wireCrc: 0xe0d241c1, actualCrc: 0xe0d241c1, crcMatch: true,
+  entry: {{ name: 'unzipmrpcs.data', size: 116711, crc: 0x12345678 }},
+}};
+const direct = inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'gcloud_4013', report: null, currentName: '', currentResource: resource }});
+if (!direct || !direct.directResource || direct.directResource.removed || direct.businessRole !== 'direct_uagame_resource') throw new Error('verified current UAGame resource was not classified as direct');
+if (direct.currentNames[0] !== resource.name || direct.beforeNames.length) throw new Error('direct resource lineage is wrong');
+const removed = inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'gcloud_4013', report: null, currentName: '', beforeResource: resource }});
+if (!removed || !removed.directResource || !removed.directResource.removed || removed.currentNames.length || removed.beforeNames[0] !== resource.name) throw new Error('before-only verified resource was not retained as removed/pre-state');
+const badCrc = {{ ...resource, actualCrc: resource.actualCrc ^ 1, crcMatch: false }};
+if (inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'gcloud_4013', report: null, currentName: '', currentResource: badCrc }}) !== null) throw new Error('bad-CRC UAGame tuple became a direct resource');
+const transferWins = inspectMrpcsEvent({{ ...base, dir: 1, eventClass: 'ace_transfer', report: null, currentName: '', currentResource: resource, verifiedTransfer: true }});
+if (!transferWins || transferWins.directResource || !transferWins.summaryVerifiedTransfer) throw new Error('real 005f transfer evidence was replaced by direct-resource classification');
 console.log(JSON.stringify({{ ok: true }}));
 """
     result = _run_node_harness(tmp_path, "mrpcs-business-role.js", program)
@@ -873,6 +905,49 @@ for (const candidate of [
 console.log(JSON.stringify({{ ok: true }}));
 """
     result = _run_node_harness(tmp_path, "mrpcs-verified-summary.js", program)
+    assert result == {"ok": True}
+
+
+def test_direct_uagame_resource_annotation_bypasses_30s_reference_correlation(
+    tmp_path: Path,
+) -> None:
+    source = APP_JS.read_text(encoding="utf-8")
+    functions = "\n\n".join(
+        _extract_function(source, name)
+        for name in (
+            "isMrpcsResourceFilename",
+            "normalizeMrpcsNames",
+            "buildMrpcsDirectResourceAnnotations",
+            "correlateMrpcsReferenceAnnotations",
+        )
+    )
+    program = f"""
+const MRPCS_REFERENCE_MAX_GAP_MS = 30 * 1000;
+{functions}
+const name = 'mrpcs-uam-ios-167.data';
+const evidence = {{
+  name, path: 'f4.f25', resourceId: 22, zipLength: 29924,
+  declaredZipLength: 29924,
+  wireCrc: 0xe0d241c1, actualCrc: 0xe0d241c1,
+  entryName: 'unzipmrpcs.data', entrySize: 116711, entryCrc: 0x12345678,
+}};
+const observations = [
+  {{ eventId: 'current', ts: 1000, flowKey: 'flow', cid: 'cid', dir: 1, currentNames: [name], beforeNames: [], directResource: {{ current: evidence, before: null, removed: false }} }},
+  {{ eventId: 'removed', ts: 1100, flowKey: 'flow', cid: 'cid', dir: 1, currentNames: [], beforeNames: [name], directResource: {{ current: null, before: evidence, removed: true }} }},
+];
+const direct = buildMrpcsDirectResourceAnnotations(observations, new Map());
+for (const eventId of ['current', 'removed']) {{
+  const annotation = direct.get(eventId);
+  if (!annotation || annotation.type !== 'direct_resource' || annotation.filename !== name) throw new Error('direct annotation missing: ' + eventId);
+}}
+if (direct.get('current').removed || !direct.get('removed').removed) throw new Error('resource stage was lost');
+const transferBuild = {{ transfers: [{{ filename: name, dir: 1, flowKey: 'flow', cid: 'cid', startTs: 5000, endTs: 6000 }}] }};
+const correlated = correlateMrpcsReferenceAnnotations(observations, transferBuild, direct, true);
+if (correlated.get('current').type !== 'direct_resource' || correlated.get('removed').type !== 'direct_resource') throw new Error('30s correlation replaced direct resource annotations');
+if ('matched' in correlated.get('current') || 'deltaMs' in correlated.get('removed')) throw new Error('direct resource acquired reference timing fields');
+console.log(JSON.stringify({{ ok: true }}));
+"""
+    result = _run_node_harness(tmp_path, "mrpcs-direct-resource.js", program)
     assert result == {"ok": True}
 
 
@@ -1012,6 +1087,22 @@ badge = render({{
   matched: false, relation: '', deltaMs: null, indexComplete: true,
 }});
 if (badge.textContent.includes('before') || badge.querySelector('.summary-mrpcs-lineage-before') || badge.querySelector('.summary-mrpcs-lineage-current').textContent !== 'current') throw new Error('request badge mixed before variant evidence into current role');
+badge = render({{
+  type: 'direct_resource', dir: 1, filename: 'mrpcs-uam-ios-167.data',
+  currentNames: ['mrpcs-uam-ios-167.data'], beforeNames: [], removed: false,
+  path: 'f4.f25', zipLength: 29924, wireCrc: 0xe0d241c1, actualCrc: 0xe0d241c1,
+  entryName: 'unzipmrpcs.data', entrySize: 116711,
+}});
+if (!badge.textContent.includes('MRPCS资源↓') || !badge.textContent.includes('直接资源包') || !badge.textContent.includes('ZIP CRC✓') || badge.textContent.includes('30s')) throw new Error('verified direct UAGame resource was rendered as a timed reference');
+if (!badge.title.includes('f4.f25') || !badge.title.includes('unzipmrpcs.data') || !badge.classList.contains('summary-mrpcs-badge-complete')) throw new Error('direct resource proof was not retained');
+badge = render({{
+  type: 'direct_resource', dir: 1, filename: 'mrpcs-uam-ios-167.data',
+  currentNames: [], beforeNames: ['mrpcs-uam-ios-167.data'], removed: true,
+  path: 'f4.f25', zipLength: 29924, wireCrc: 0xe0d241c1, actualCrc: 0xe0d241c1,
+  entryName: 'unzipmrpcs.data', entrySize: 116711,
+}});
+if (!badge.textContent.includes('已移除/前态资源') || badge.textContent.includes('30s') || badge.querySelector('.summary-mrpcs-lineage-current')) throw new Error('removed before_pay resource became a current/timed reference');
+if (badge.querySelector('.summary-mrpcs-lineage-before').textContent !== 'uam-ios-167') throw new Error('removed resource lost before-state lineage');
 badge = render({{ type: 'transfer', dir: 1, structuredChunk: false, summaryVerifiedTransfer: true, chunkIndex: 5, currentNames: [], beforeNames: [] }});
 if (!badge.textContent.includes('005f 未完整解析') || badge.textContent.includes('v_ic') || badge.querySelector('.summary-mrpcs-lineage-current') || badge.querySelector('.summary-mrpcs-lineage-before')) throw new Error('summary-only state invented file evidence');
 console.log(JSON.stringify({{ ok: true, text: badge.textContent }}));

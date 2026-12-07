@@ -29,6 +29,7 @@ def js_runtime() -> str:
         "walkGcloudProtoNodes", "parseGcloudProtoNodes", "decodeGcloudLz4Block",
         "getGcloudBusinessProtoCached", "inspectUagameMrpcsResource", "uagameDisplayCrc32",
         "getUagameDisplayEnvelope", "shouldHydrateSummaryBadges",
+        "buildCompactGcloudSummaryStrip",
         "gcloudEventClass", "isMrpcsResourceFilename", "extractMrpcsResourceNames",
         "hasMrpcsCompactResourceHint", "isMrpcsGcloudResourceCandidate",
         "isMrpcsObservationCandidate",
@@ -127,7 +128,7 @@ class UagameDisplayRecoveryTests(unittest.TestCase):
         cls.zip = stream.getvalue()
         cls.tuple = b"".join([
             field(1, b"mrpcs-uam-ios-167.data"), field(2, 123),
-            field(3, cls.zip), field(4, 456), field(5, zlib.crc32(cls.zip)),
+            field(3, cls.zip), field(4, len(cls.zip)), field(5, zlib.crc32(cls.zip)),
         ])
         cls.body = field(4, field(25, cls.tuple))
 
@@ -236,6 +237,85 @@ console.log(JSON.stringify({structured:isUagameGcloudMeta(meta[0]),unknown:gclou
         self.assertEqual(result["unknown"], "")
         self.assertEqual(result["empty"], "空正文")
         self.assertEqual(result["request"], "CSAccountLoginReq")
+
+    def test_compact_row_uses_only_observed_directional_uagame_summary_type(self) -> None:
+        base = " ".join([
+            "transport=tgcp65010", "command=0x4013", "target_port=20001",
+            "crypto=decrypted", "gcloud_schema=uagame_binary_v1",
+        ])
+        rows = [
+            {
+                "dir": 0, "pay": base64.b64encode(b"CSAccountLoginRes").decode(),
+                "summary": base + " direction=outbound gcloud_opcode=0x08000001"
+                " gcloud_type=CSAccountLoginReq gcloud_type_source=uagame_opcode"
+                " gcloud_type_confidence=observed gcloud_focus=login_req",
+            },
+            {
+                "dir": 1, "pay": base64.b64encode(b"CSAccountLoginReq").decode(),
+                "summary": base + " direction=inbound gcloud_opcode=0x08000001"
+                " gcloud_type=CSAccountLoginReq gcloud_type_source=uagame_opcode"
+                " gcloud_type_confidence=observed gcloud_focus=login_req"
+                " gcloud_observation_command_names_verified=1"
+                " gcloud_observation_command=CSAccountLoginReq",
+            },
+            {
+                "dir": 0, "pay": base64.b64encode(b"CSAccountLoginReq").decode(),
+                "summary": base + " direction=outbound gcloud_opcode=0x08e00000"
+                " gcloud_type=UAGameClientResourceTelemetryCandidate"
+                " gcloud_type_source=uagame_opcode gcloud_type_confidence=observed",
+            },
+            {
+                "dir": 0, "pay": base64.b64encode(b"CSAccountLoginReq").decode(),
+                "summary": base + " direction=outbound gcloud_opcode=0x08f30001"
+                " gcloud_type=CSAccountLoginReq gcloud_type_source=uagame_opcode"
+                " gcloud_type_confidence=observed",
+            },
+            {
+                "dir": 0, "pay": base64.b64encode(b"CSAccountLoginReq").decode(),
+                "summary": base + " direction=outbound gcloud_opcode=0x08000001",
+            },
+        ]
+        result = self.run_js(rows, """
+globalThis.document = {
+  createElement: (tag) => ({tag,children:[],className:'',textContent:'',title:'',appendChild(child){this.children.push(child);return child;}}),
+};
+const values=events.map(ev=>{
+  const info=uagame20001CompactSummaryInfo(ev.summary,ev);
+  const strip=buildCompactGcloudSummaryStrip(ev,ev.summary);
+  return {info, text:strip&&strip.children[0]&&strip.children[0].textContent};
+});
+console.log(JSON.stringify({values}));
+""")
+        self.assertEqual(result["values"][0]["info"]["name"], "CSAccountLoginReq")
+        self.assertEqual(result["values"][0]["text"], "账号登录请求 · CSAccountLoginReq")
+        for row in result["values"][1:]:
+            self.assertIsNone(row["info"])
+            self.assertEqual(row["text"], "0x4013 · 命令未确认")
+
+    def test_compact_row_accepts_only_exact_verified_login_resource_tuple(self) -> None:
+        base = " ".join([
+            "transport=tgcp65010", "command=0x4013", "target_port=20001",
+            "crypto=decrypted", "direction=inbound", "gcloud_schema=uagame_binary_v1",
+            "gcloud_opcode=0x08000001", "gcloud_type=UAGameLoginMrpcsResourceDelivery",
+            "gcloud_type_source=uagame_resource_tuple", "gcloud_type_confidence=observed",
+            "gcloud_focus=login_resource",
+        ])
+        rows = [
+            {"dir": 1, "summary": base, "pay": ""},
+            {"dir": 1, "summary": base.replace("login_resource", "login_res"), "pay": ""},
+            {"dir": 1, "summary": base.replace("uagame_resource_tuple", "uagame_opcode"), "pay": ""},
+            {"dir": 1, "summary": base.replace("observed", "inferred"), "pay": ""},
+            {"dir": 0, "summary": base, "pay": ""},
+        ]
+        result = self.run_js(rows, """
+console.log(JSON.stringify({values:events.map(ev=>uagame20001CompactSummaryInfo(ev.summary,ev))}));
+""")
+        self.assertEqual(
+            result["values"][0]["text"],
+            "登录阶段 MRPCS 资源下发 · UAGameLoginMrpcsResourceDelivery",
+        )
+        self.assertEqual(result["values"][0]["kind"], "login_resource")
+        self.assertEqual(result["values"][1:], [None, None, None, None])
 
     def test_duplicate_wrong_path_and_non_resource_controls(self) -> None:
         bodies = [field(4, field(25,self.tuple)+field(25,self.tuple)),

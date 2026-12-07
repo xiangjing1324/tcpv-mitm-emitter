@@ -5887,6 +5887,68 @@ function gcloudCommandDisplay(value) {
   return label ? `${label} · ${name}` : name;
 }
 
+function uagameObservedSummaryTypeMatches(direction, opcode, typeName, focus) {
+  const key = `${String(direction || "").toLowerCase()}|${Number(opcode) >>> 0}`;
+  const expected = {
+    "outbound|134217729": ["CSAccountLoginReq", "login_req"], // 0x08000001
+    "outbound|134217734": ["CSAccountLoginReq", "login_req"], // 0x08000006, strict reconnect profile
+    "inbound|135266305": ["CSAccountLoginRes", "login_res"], // 0x08100001
+    "outbound|135266307": ["CSAceSendAntiDataNtf", "ace_antidata"], // 0x08100003
+    "inbound|135266307": ["UAGameAceTersafeRecord", "ace_tersafe_control"],
+  }[key];
+  return !!expected
+    && String(typeName || "") === expected[0]
+    && String(focus || "") === expected[1];
+}
+
+// Summary-only adapter for collapsed UAGame 20001 rows.  This path must not
+// inspect pay/pfx: the producer owns command identity and emits the exact
+// direction/opcode/type evidence after its bounded protocol validation.
+function uagame20001CompactSummaryInfo(summaryText = "", ev = null) {
+  const summary = String(summaryText || (ev && ev.summary) || "");
+  if (readSummaryValue(summary, "target_port") !== "20001"
+      || parseFlexibleInt(readSummaryValue(summary, "command")) !== 0x4013
+      || readSummaryValue(summary, "crypto").toLowerCase() !== "decrypted") return null;
+  const direction = readSummaryValue(summary, "direction").toLowerCase();
+  if (!/^(?:inbound|outbound)$/.test(direction)) return null;
+  const eventDirection = Number(ev && ev.dir);
+  if (Number.isFinite(eventDirection)) {
+    const expectedDirection = eventDirection === 0 ? "outbound" : eventDirection === 1 ? "inbound" : "";
+    if (!expectedDirection || direction !== expectedDirection) return null;
+  }
+  const opcode = parseFlexibleInt(readSummaryValue(summary, "gcloud_opcode"));
+  const typeName = readSummaryValue(summary, "gcloud_type");
+  const source = readSummaryValue(summary, "gcloud_type_source");
+  const confidence = readSummaryValue(summary, "gcloud_type_confidence");
+  const focus = readSummaryValue(summary, "gcloud_focus");
+  if (opcode === null || !typeName || /Candidate\b/i.test(typeName) || confidence !== "observed") return null;
+
+  if (source === "uagame_resource_tuple"
+      && direction === "inbound"
+      && opcode === 0x08000001
+      && typeName === "UAGameLoginMrpcsResourceDelivery"
+      && focus === "login_resource") {
+    return {
+      kind: "login_resource",
+      name: typeName,
+      opcode,
+      direction,
+      text: "登录阶段 MRPCS 资源下发 · UAGameLoginMrpcsResourceDelivery",
+      title: "列表仅使用生产端摘要中的 f4.f25 五字段、ZIP 边界和 blob CRC32 验证结论；未扫描正文。",
+    };
+  }
+  if (source !== "uagame_opcode"
+      || !uagameObservedSummaryTypeMatches(direction, opcode, typeName, focus)) return null;
+  return {
+    kind: "command",
+    name: typeName,
+    opcode,
+    direction,
+    text: gcloudCommandDisplay(typeName) || typeName,
+    title: `已观察 UAGame 正式类型 · ${direction} · ${formatHexValue(opcode, 8)}；列表未扫描正文。`,
+  };
+}
+
 function gcloudUagameOpcodeInfo(meta) {
   if (!isUagameGcloudMeta(meta)) return null;
   const opcode = parseFlexibleInt(meta.gcloudOpcode);
@@ -6908,10 +6970,18 @@ function inspectUagameMrpcsResource(proto) {
       if (zip.length < 22 || zip[0] !== 0x50 || zip[1] !== 0x4b || zip[2] !== 3 || zip[3] !== 4) continue;
       const entry = uagameDisplayZipEntry(zip);
       if (!entry) continue;
+      const resourceId = Number(fields[1].valueText);
+      const declaredZipLength = Number(fields[3].valueText);
       const wireCrc = Number(fields[4].valueText);
-      if (!Number.isInteger(wireCrc) || wireCrc < 0 || wireCrc > 0xffffffff) continue;
+      if (!Number.isInteger(resourceId) || resourceId < 0 || resourceId > 0xffffffff
+          || !Number.isInteger(declaredZipLength) || declaredZipLength !== zip.length
+          || !Number.isInteger(wireCrc) || wireCrc < 0 || wireCrc > 0xffffffff) continue;
       const actualCrc = uagameDisplayCrc32(zip);
-      found.push({ name, path: "f4.f25", zipLength: zip.length, wireCrc, actualCrc, crcMatch: actualCrc === wireCrc, entry });
+      found.push({
+        name, path: "f4.f25", resourceId, zipLength: zip.length,
+        declaredZipLength, wireCrc, actualCrc,
+        crcMatch: actualCrc === wireCrc, entry,
+      });
     }
   }
   return found.length === 1 ? found[0] : null;
@@ -11079,19 +11149,29 @@ function syncSummaryInsightStrip(summaryNode, ev, summaryText = "") {
 
 function buildCompactGcloudSummaryStrip(ev, summaryText = "") {
   const summary = String(summaryText || (ev && ev.summary) || "");
+  const uagame = uagame20001CompactSummaryInfo(summary, ev);
+  const isUagame20001 = readSummaryValue(summary, "target_port") === "20001"
+    && parseFlexibleInt(readSummaryValue(summary, "command")) === 0x4013
+    && readSummaryValue(summary, "crypto").toLowerCase() === "decrypted";
   const category = readSummaryValue(summary, "gcloud_observation_category");
   const command = readSummaryValue(summary, "command");
   const name = readSummaryValue(summary, "gcloud_observation_command");
   const verified = readSummaryValue(summary, "gcloud_observation_command_names_verified") === "1";
   // Static name translation only; never fetch/decode a body to label a row.
-  const text = verified && name ? gcloudCommandDisplay(name) : [command, category || "命令未确认"].filter(Boolean).join(" · ");
+  const text = uagame
+    ? uagame.text
+    : !isUagame20001 && verified && name
+      ? gcloudCommandDisplay(name)
+      : [command, category || "命令未确认"].filter(Boolean).join(" · ");
   if (!text) return null;
   const strip = document.createElement("span");
   strip.className = "summary-insights";
   const chip = document.createElement("span");
   chip.className = "summary-insight-chip summary-insight-gcloud";
   chip.textContent = text;
-  chip.title = "列表仅使用已捕获摘要；展开时才获取正文并解析协议。";
+  chip.title = uagame
+    ? uagame.title
+    : "列表仅使用已捕获摘要；展开时才获取正文并解析协议。";
   strip.appendChild(chip);
   return strip;
 }
@@ -16833,6 +16913,36 @@ function isMrpcsResourceFilename(value) {
   return /^mrpcs[a-z0-9_.-]{0,117}\.data$/i.test(String(value || ""));
 }
 
+function verifiedUagameMrpcsResourceEvidence(value) {
+  if (!value || typeof value !== "object") return null;
+  const name = String(value.name || "");
+  const path = String(value.path || "");
+  const zipLength = Number(value.zipLength);
+  const declaredZipLength = Number(value.declaredZipLength);
+  const resourceId = Number(value.resourceId);
+  const wireCrc = Number(value.wireCrc);
+  const actualCrc = Number(value.actualCrc);
+  const entry = value.entry && typeof value.entry === "object" ? value.entry : {};
+  const entryName = String(value.entryName || entry.name || "");
+  const entrySize = Number(value.entrySize ?? entry.size);
+  const entryCrc = Number(value.entryCrc ?? entry.crc);
+  if (!/^mrpcs-uam-[a-z]+-\d+\.data$/.test(name)
+      || path !== "f4.f25"
+      || !Number.isInteger(resourceId) || resourceId < 0 || resourceId > 0xffffffff
+      || !Number.isInteger(zipLength) || zipLength <= 0 || zipLength > 2 * 1024 * 1024
+      || !Number.isInteger(declaredZipLength) || declaredZipLength !== zipLength
+      || !Number.isInteger(wireCrc) || wireCrc < 0 || wireCrc > 0xffffffff
+      || !Number.isInteger(actualCrc) || actualCrc < 0 || actualCrc > 0xffffffff
+      || value.crcMatch !== true || wireCrc !== actualCrc
+      || entryName !== "unzipmrpcs.data"
+      || !Number.isInteger(entrySize) || entrySize < 0 || entrySize > 8 * 1024 * 1024
+      || !Number.isInteger(entryCrc) || entryCrc < 0 || entryCrc > 0xffffffff) return null;
+  return {
+    name, path, resourceId, zipLength, declaredZipLength,
+    wireCrc, actualCrc, entryName, entrySize, entryCrc,
+  };
+}
+
 function extractMrpcsWrapperName(byteValues) {
   const bytes = Array.isArray(byteValues) ? byteValues : [];
   if (bytes.length < 7 || readBe16(bytes, 0) !== 1) return "";
@@ -17061,6 +17171,44 @@ function buildMrpcsTransferAnnotations(observations) {
   return { annotations, files: Array.from(fileMap.values()), transfers };
 }
 
+function buildMrpcsDirectResourceAnnotations(observations, existingAnnotations = null) {
+  const annotations = existingAnnotations instanceof Map
+    ? new Map(existingAnnotations)
+    : new Map();
+  for (const observation of Array.isArray(observations) ? observations : []) {
+    const eventId = String(observation && observation.eventId || "");
+    const direct = observation && observation.directResource;
+    if (!eventId || !direct || annotations.has(eventId)) continue;
+    const current = direct.current && typeof direct.current === "object"
+      ? direct.current
+      : null;
+    const before = direct.before && typeof direct.before === "object"
+      ? direct.before
+      : null;
+    const evidence = current || before;
+    if (!evidence || !isMrpcsResourceFilename(evidence.name)) continue;
+    annotations.set(eventId, {
+      type: "direct_resource",
+      filename: String(evidence.name),
+      dir: Number(observation.dir),
+      currentNames: normalizeMrpcsNames(observation.currentNames),
+      beforeNames: normalizeMrpcsNames(observation.beforeNames),
+      businessRole: "direct_uagame_resource",
+      removed: !!direct.removed,
+      path: String(evidence.path || "f4.f25"),
+      resourceId: Number(evidence.resourceId),
+      zipLength: Number(evidence.zipLength),
+      declaredZipLength: Number(evidence.declaredZipLength),
+      wireCrc: Number(evidence.wireCrc) >>> 0,
+      actualCrc: Number(evidence.actualCrc) >>> 0,
+      entryName: String(evidence.entryName || ""),
+      entrySize: Number(evidence.entrySize),
+      entryCrc: Number(evidence.entryCrc) >>> 0,
+    });
+  }
+  return annotations;
+}
+
 function correlateMrpcsReferenceAnnotations(references, transferBuild, existingAnnotations = null, indexComplete = true) {
   const annotations = existingAnnotations instanceof Map
     ? new Map(existingAnnotations)
@@ -17181,7 +17329,8 @@ function collectMrpcsInfoObservation(info) {
   if (Array.isArray(info.protoBytes)) layers.push(info.protoBytes);
   if (Array.isArray(info.bytes)) layers.push(info.bytes);
   const hintedNames = [];
-  if (info.uagameResource && info.uagameResource.name) hintedNames.push(info.uagameResource.name);
+  const verifiedResource = verifiedUagameMrpcsResourceEvidence(info.uagameResource);
+  if (verifiedResource) hintedNames.push(verifiedResource.name);
   return collectMrpcsLayerObservation(layers, hintedNames);
 }
 
@@ -17211,19 +17360,39 @@ function inspectMrpcsEvent(ev) {
   const summaryText = String(ev.summary || "");
   const summaryVerifiedTransfer = isVerifiedMrpcsTransferSummary(ev, summaryText);
   const info = analyzeGcloudEvent(ev, summaryText);
+  const currentResource = verifiedUagameMrpcsResourceEvidence(
+    info && info.uagameResource,
+  );
   const current = collectMrpcsEventPayloadObservation(info, ev.pay);
   const beforeInfo = analyzeGcloudBeforeVariant(ev, summaryText);
+  const beforeResource = verifiedUagameMrpcsResourceEvidence(
+    beforeInfo && beforeInfo.uagameResource,
+  );
   const before = collectMrpcsEventPayloadObservation(beforeInfo, ev.before_pay);
+  const directResource = !summaryVerifiedTransfer
+    && gcloudEventClass(ev) === "gcloud_4013"
+    && Number(ev.dir) === 1
+    && (currentResource || beforeResource)
+    ? {
+        current: currentResource,
+        before: beforeResource,
+        removed: !currentResource && !!beforeResource,
+      }
+    : null;
+  // A 20001 resource-shaped row is never a timed 005f reference.  It becomes
+  // a direct resource only after the exact tuple/length/ZIP/CRC proof above;
+  // malformed or partial variants stay unannotated.
+  if (gcloudEventClass(ev) === "gcloud_4013" && !directResource) return null;
   if (
     current.names.length <= 0 && !current.chunk
     && before.names.length <= 0 && !before.chunk
-    && !summaryVerifiedTransfer
+    && !summaryVerifiedTransfer && !directResource
   ) return null;
   const currentNamedRecords = Array.isArray(current.namedRecords) ? current.namedRecords : [];
   const beforeNamedRecords = Array.isArray(before.namedRecords) ? before.namedRecords : [];
   const reportCodes = Array.from(new Set(currentNamedRecords.map((record) => Number(record.reportCode))));
   const beforeReportCodes = Array.from(new Set(beforeNamedRecords.map((record) => Number(record.reportCode))));
-  let businessRole = "reference";
+  let businessRole = directResource ? "direct_uagame_resource" : "reference";
   let businessRecord = null;
   if (Number(ev.dir) === 0 && gcloudEventClass(ev) === "ace_antidata") {
     businessRecord = currentNamedRecords.find((record) => Number(record.reportCode) === 0x010a005b) || null;
@@ -17234,6 +17403,12 @@ function inspectMrpcsEvent(ev) {
     }
   }
   const businessNames = normalizeMrpcsNames(businessRecord && businessRecord.names);
+  const currentNames = directResource
+    ? normalizeMrpcsNames(currentResource ? [currentResource.name] : [])
+    : current.names;
+  const beforeNames = directResource
+    ? normalizeMrpcsNames(beforeResource ? [beforeResource.name] : [])
+    : before.names;
   return {
     eventId: getEventId(ev),
     ts: Number(ev.ts),
@@ -17245,9 +17420,10 @@ function inspectMrpcsEvent(ev) {
     businessNames,
     reportCodes,
     beforeReportCodes,
-    currentNames: current.names,
-    beforeNames: before.names,
+    currentNames,
+    beforeNames,
     chunk: current.chunk,
+    directResource,
     summaryVerifiedTransfer,
     msgIndex: Number.isFinite(Number(ev.msg_idx)) ? Number(ev.msg_idx) : null,
     chunkIndex: Number.isFinite(Number(ev.chunk_idx)) ? Number(ev.chunk_idx) : null,
@@ -17356,6 +17532,12 @@ function mrpcsAnnotationSignature(annotations) {
     item && item.deltaMs,
     item && item.relation,
     item && item.businessRole,
+    item && item.removed,
+    item && item.path,
+    item && item.zipLength,
+    item && item.wireCrc,
+    item && item.actualCrc,
+    item && item.entryName,
     Array.isArray(item && item.reportCodes) ? item.reportCodes.join(",") : "",
     Array.isArray(item && item.beforeReportCodes) ? item.beforeReportCodes.join(",") : "",
     Array.isArray(item && item.businessNames) ? item.businessNames.join(",") : "",
@@ -17388,6 +17570,10 @@ function rebuildMrpcsObservationAnnotations(generation) {
       || (Array.isArray(item.currentNames) && item.currentNames.length > 0))
   ));
   const transferBuild = buildMrpcsTransferAnnotations(transfers);
+  const directAnnotations = buildMrpcsDirectResourceAnnotations(
+    observations,
+    transferBuild.annotations,
+  );
   const indexComplete = !mrpcsObservationIndex.truncated
     && mrpcsObservationIndex.failedIds.size === 0
     && mrpcsObservationActive === 0
@@ -17396,7 +17582,7 @@ function rebuildMrpcsObservationAnnotations(generation) {
   const annotations = correlateMrpcsReferenceAnnotations(
     references,
     transferBuild,
-    transferBuild.annotations,
+    directAnnotations,
     indexComplete,
   );
   const signature = mrpcsAnnotationSignature(annotations);
@@ -17649,6 +17835,27 @@ function syncMrpcsSummaryBadge(summaryNode, eventOrId) {
         ? `0x010a005f ${annotation.layout || ""} 分块结构成立，但 ${annotation.reason || "chunk CRC 校验失败"}；该块未进入完整文件 CRC 集合。`
         : `0x010a005f ${annotation.layout || ""} 分块；index=${annotation.index} count=${annotation.count} full_crc=${formatHexValue(annotation.fullCrc, 8)}。本轮 A/B 分组已见 ${attemptProgress}；同文件跨重试已见 ${fileProgress}。只有本轮完整且整文件 CRC32 匹配时徽标才变绿。`);
     }
+  } else if (annotation.type === "direct_resource") {
+    badge.classList.add("summary-mrpcs-badge-complete");
+    const direction = Number(annotation.dir) === 1 ? "↓" : Number(annotation.dir) === 0 ? "↑" : "↕";
+    badge.appendChild(document.createTextNode(`MRPCS资源${direction} `));
+    if (!appendMrpcsLineage(badge, annotation)) {
+      badge.appendChild(document.createTextNode(
+        mrpcsCompactResourceName(annotation.filename) || "文件",
+      ));
+    }
+    badge.appendChild(document.createTextNode(
+      annotation.removed
+        ? " · 已移除/前态资源 · ZIP CRC✓"
+        : " · 直接资源包 · ZIP CRC✓",
+    ));
+    badge.title = `${badge.textContent}。证据：${annotation.path || "f4.f25"} 五字段资源元组；`
+      + `resource_id=${Number(annotation.resourceId)}；ZIP ${Number(annotation.zipLength || 0)}B；`
+      + `blob CRC32 wire=${formatHexValue(annotation.wireCrc, 8)} actual=${formatHexValue(annotation.actualCrc, 8)}；`
+      + `ZIP entry=${annotation.entryName || "unzipmrpcs.data"} ${Number(annotation.entrySize || 0)}B。`
+      + (annotation.removed
+        ? "资源只存在于 before_pay，当前发送正文已移除该 f4.f25 字段；不进行30秒引用关联。"
+        : "资源位于当前正文；这是直接资源包，不进行30秒引用关联。");
   } else if (annotation.type === "reference") {
     badge.classList.add("summary-mrpcs-badge-reference");
     if (!annotation.matched) badge.classList.add("summary-mrpcs-badge-unmatched");
