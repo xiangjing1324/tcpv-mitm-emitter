@@ -11077,6 +11077,52 @@ function syncSummaryInsightStrip(summaryNode, ev, summaryText = "") {
   }
 }
 
+function compactGcloudReportInsight(summaryText = "") {
+  const summary = String(summaryText || "");
+  if (readSummaryValue(summary, "gcloud_observation_ace_header_verified") !== "1") return null;
+
+  const normalizedPaths = readSummaryValue(summary, "gcloud_observation_ace_paths")
+    .split(",")
+    .map((path) => path
+      .split(">")
+      .map((value) => formatReportCodeText(value))
+      .filter((value) => value !== "-"))
+    .filter((path) => path.length > 0);
+  const orderedReports = [];
+  const seen = new Set();
+  const addReport = (value) => {
+    const report = formatReportCodeText(value);
+    const key = report.toLowerCase();
+    if (report === "-" || seen.has(key)) return;
+    seen.add(key);
+    orderedReports.push(report);
+  };
+
+  // A nested path is more useful in the collapsed list than its outer
+  // container alone, so list the deepest verified report first.
+  for (const path of normalizedPaths) addReport(path[path.length - 1]);
+  for (const value of readSummaryValue(summary, "gcloud_observation_ace_reports").split(",")) {
+    addReport(value);
+  }
+  if (orderedReports.length <= 0) return null;
+
+  const primaryPath = normalizedPaths[0] || [];
+  const primary = primaryPath.length > 1
+    ? primaryPath.join(" › ")
+    : orderedReports[0];
+  const represented = new Set(primaryPath.length > 0 ? primaryPath : [orderedReports[0]]);
+  const extraCount = orderedReports.filter((report) => !represented.has(report)).length;
+  const titleParts = [`Reports: ${orderedReports.join(", ")}`];
+  if (normalizedPaths.length > 0) {
+    titleParts.push(`Paths: ${normalizedPaths.map((path) => path.join(" > ")).join(" | ")}`);
+  }
+  return {
+    kind: "type",
+    text: `report ${primary}${extraCount > 0 ? ` +${extraCount}` : ""}`,
+    title: titleParts.join(" · "),
+  };
+}
+
 function buildCompactGcloudSummaryStrip(ev, summaryText = "") {
   const summary = String(summaryText || (ev && ev.summary) || "");
   const category = readSummaryValue(summary, "gcloud_observation_category");
@@ -11093,6 +11139,14 @@ function buildCompactGcloudSummaryStrip(ev, summaryText = "") {
   chip.textContent = text;
   chip.title = "列表仅使用已捕获摘要；展开时才获取正文并解析协议。";
   strip.appendChild(chip);
+  const reportInsight = compactGcloudReportInsight(summary);
+  if (reportInsight) {
+    const reportChip = document.createElement("span");
+    reportChip.className = `summary-insight-chip summary-insight-${reportInsight.kind}`;
+    reportChip.textContent = reportInsight.text;
+    reportChip.title = reportInsight.title;
+    strip.appendChild(reportChip);
+  }
   return strip;
 }
 
