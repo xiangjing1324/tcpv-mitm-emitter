@@ -12084,6 +12084,43 @@ function classifyRecordBytes(byteValues, reportCode) {
   return reportName(report);
 }
 
+function cs2MrpcsStatusReportInfo(byteValues, reportCode = null) {
+  const bytes = Array.isArray(byteValues) ? byteValues : [];
+  if (bytes.length < 58 || bytes.slice(0, 4).join(",") !== "0,0,0,1"
+      || readBe16(bytes, 4) !== bytes.length) return null;
+  const recordReport = readBe32(bytes, 6) >>> 0;
+  const suppliedReport = reportCode !== null && reportCode !== undefined
+    ? Number(reportCode) : NaN;
+  if (Number.isFinite(suppliedReport) && (suppliedReport >>> 0) !== recordReport) return null;
+  const report = recordReport;
+  if ((report & 0xffffff00) !== 0x01122300
+      && (report & 0xffffff00) !== 0x01112300) return null;
+  // Observed MRPCS status records carry one BE32 length at +49. It includes
+  // the NUL terminator; never promote an arbitrary printable run.
+  const descriptionLength = readBe32(bytes, 49);
+  const textOffset = 53;
+  const terminatorOffset = textOffset + descriptionLength - 1;
+  if (!Number.isSafeInteger(descriptionLength) || descriptionLength < 2
+      || descriptionLength > 256 || terminatorOffset >= bytes.length
+      || bytes[terminatorOffset] !== 0) return null;
+  const textBytes = bytes.slice(textOffset, terminatorOffset);
+  if (textBytes.some((byte) => byte < 0x20 || byte > 0x7e)) return null;
+  const text = String.fromCharCode(...textBytes);
+  const match = /^dl:(mrpcs_[^,;\0]{1,112}\.data),stat:(\d+);model:([^;\0]{1,64});ver:([^;\0]{1,64});inc_id:(\d{1,20});obf_id:(\d{1,20})$/.exec(text);
+  if (!match) return null;
+  return {
+    reportCode: `0x${report.toString(16).padStart(8, "0")}`,
+    resourceName: match[1],
+    status: Number(match[2]),
+    model: match[3],
+    version: match[4],
+    incId: match[5],
+    obfId: match[6],
+    textOffset,
+    textLength: textBytes.length,
+  };
+}
+
 function formatRecordValuePreview(byteValues, reportCode) {
   if (!Array.isArray(byteValues) || byteValues.length <= 0) return "";
   const encrypted = decryptDisplayableTssEnvelope(byteValues);
@@ -12164,6 +12201,22 @@ function localChildSemanticProfile(record, reportCode) {
   const tlvRecord = parseTssTlvRecord0013(record);
   if (tlvRecord && tlvRecord.valid) {
     return semanticProfileValue("plaintext_tlv_text_record", "control.tlv_text", "明文 TLV 文本记录", "observed", ["report_010a0013", "20_byte_header", "u8_type_u8_length", "length_closes_record"]);
+  }
+  const mrpcsStatus = cs2MrpcsStatusReportInfo(record, report);
+  if (mrpcsStatus) {
+    return semanticProfileValue(
+      "mrpcs_resource_status_report",
+      "response.resource_status",
+      "MRPCS 资源状态报告",
+      "observed",
+      [
+        mrpcsStatus.reportCode,
+        mrpcsStatus.resourceName,
+        `stat_${mrpcsStatus.status}`,
+        `model_${mrpcsStatus.model}`,
+        `ver_${mrpcsStatus.version}`,
+      ],
+    );
   }
   if (report === 0x010a001b) return semanticProfileValue("parent_container", "report.container", "批量上报父容器", "confirmed", ["report_code"]);
   if (report === 0x010a0011) return semanticProfileValue("server_acknowledged_child_request", "control.acknowledged_child_request", "服务器确认型子请求（保活/握手候选）", "confirmed", ["paired_leaf_id", "010a0010_ack"]);
@@ -15064,6 +15117,27 @@ function childHexStructure(child, childBytes, options = {}) {
   let valueStart = null;
   if (!Array.isArray(childBytes) || childBytes.length <= 0) return { annotations, fields, valueStart };
   addChildHexAnnotation(annotations, 0, "record start(记录起点)");
+
+  const mrpcsReceipt = child?.mrpcsResourceReceipt || cs2MrpcsEmptyAckInfo(childBytes);
+  if (mrpcsReceipt) {
+    addChildHexField(fields, 0, 1, "项类型 3", "type");
+    addChildHexField(fields, 1, 1, "项子类型 4", "type");
+    addChildHexField(fields, 2, 1, "MRPCS 可选头长度 20 B", "length");
+    addChildHexField(fields, 3, 4, "事务字段（观察） " + mrpcsReceipt.transactionFieldHex, "id");
+    addChildHexField(fields, 7, 4, "服务值（观察） " + mrpcsReceipt.serviceValueHex, "type");
+    addChildHexField(fields, 11, 2, "类型字段（观察） " + mrpcsReceipt.typeFieldHex, "type");
+    addChildHexField(fields, 13, 2, "请求字段（观察） " + mrpcsReceipt.requestFieldHex, "type");
+    addChildHexField(fields, 15, 1, "MRPCS 版本 " + mrpcsReceipt.version, "version");
+    addChildHexField(fields, 16, 4, "连接段（同连接稳定） " + mrpcsReceipt.connectionFieldHex, "id");
+    addChildHexField(fields, 20, 3, "序列段（同连接变化） " + mrpcsReceipt.sequenceFieldHex, "id");
+    addChildHexField(fields, 23, 2, "应用类型 0x03e9", "type");
+    addChildHexField(fields, 25, 2, "附加值 0x0000", "type");
+    addChildHexField(fields, 27, 4, "Unix 秒时间戳 " + mrpcsReceipt.timestamp, "timestamp");
+    addChildHexField(fields, 31, 7, "保留区 · 代理标志 " + mrpcsReceipt.proxyFlag, "flags");
+    addChildHexField(fields, 38, 1, "回执状态 2", "flags");
+    addChildHexField(fields, 39, 4, "正文长度 0 B", "length");
+    valueStart = 43;
+  }
 
   const detected = detectTssReport(childBytes);
   const fallbackReport = parseReportCodeNumber(child && child.reportCode);
@@ -19101,6 +19175,191 @@ function appendCS2RelayStatus(panel, relay) {
   panel.insertBefore(relayStatus, head?.nextSibling || panel.firstChild || null);
 }
 
+function cs2MrpcsEmptyAckInfo(byteValues) {
+  const raw = Array.isArray(byteValues) ? byteValues : [];
+  if (raw.length !== 43 || raw[0] !== 3 || raw[1] !== 4 || raw[2] !== 0x14
+      || 23 + raw[2] !== raw.length) return null;
+  const read = (start, end) => raw.slice(start, end)
+    .reduce((value, byte) => value * 256 + Number(byte || 0), 0);
+  const hexRange = (start, end) => "0x" + raw.slice(start, end)
+    .map((byte) => Number(byte || 0).toString(16).padStart(2, "0")).join("");
+  const applicationType = read(23, 25);
+  const extraValue = read(25, 27);
+  const timestamp = read(27, 31);
+  const reserved = raw.slice(31, 38);
+  const reservedValid = reserved.every((byte, index) => (
+    index === 4 ? byte === 0 || byte === 1 : byte === 0
+  ));
+  const proxyFlag = raw[35];
+  const status = raw[38];
+  const bodyLength = read(39, 43);
+  if (applicationType !== 0x03e9 || extraValue !== 0 || !reservedValid
+      || status !== 2 || bodyLength !== 0
+      || timestamp < TIMESTAMP_SECONDS_MIN || timestamp > TIMESTAMP_SECONDS_MAX) return null;
+  return {
+    associationHex: hexRange(3, 23),
+    transactionFieldHex: hexRange(3, 7),
+    serviceValueHex: hexRange(7, 11),
+    typeFieldHex: hexRange(11, 13),
+    requestFieldHex: hexRange(13, 15),
+    version: read(15, 16),
+    connectionFieldHex: hexRange(16, 20),
+    sequenceFieldHex: hexRange(20, 23),
+    sequenceValue: read(20, 23),
+    applicationType,
+    extraValue,
+    timestamp,
+    proxyFlag,
+    status,
+    bodyLength,
+    plaintextLength: raw.length,
+  };
+}
+
+function cs2MrpcsAssociationHex(byteValues) {
+  const bytes = Array.isArray(byteValues) ? byteValues : [];
+  if (bytes.length < 23 || bytes[0] !== 3 || bytes[1] !== 4 || bytes[2] !== 0x14) return "";
+  return "0x" + bytes.slice(3, 23)
+    .map((byte) => Number(byte || 0).toString(16).padStart(2, "0")).join("");
+}
+
+function cs2MrpcsReceiptInfoForEvent(ev) {
+  if (Number(ev?.dir) !== 0 || !isCSChannel2Event(ev)) return null;
+  const analysis = ev.analysis;
+  if (analysis.analysis_authoritative !== true
+      || analysis.crypto?.decrypt_status !== "crc_validated"
+      || analysis.validation?.parse_status !== "valid"
+      || analysis.validation?.crc_match !== true
+      || analysis.validation?.display_truncated === true) return null;
+  const application = cs2VerifiedApplicationView(ev);
+  if (!application) return null;
+  let bytes = [];
+  let source = "";
+  if (analysis.mutation?.modified === true && analysis.mutation?.wire_mutated === true) {
+    bytes = cs2BeforeApplicationBytes(ev, analysis, application.bytes);
+    if (!bytes.length || !cs2BeforePlaintextPresentation(analysis, bytes)) return null;
+    source = "verified_original_plaintext";
+  } else if (analysis.mutation?.modified === false && analysis.mutation?.wire_mutated === false) {
+    bytes = application.bytes;
+    source = "crc_validated_plaintext";
+  } else {
+    return null;
+  }
+  const receipt = cs2MrpcsEmptyAckInfo(bytes);
+  if (!receipt) return null;
+  return {...receipt, source};
+}
+
+function cs2MrpcsResourceResponseInfo(ev) {
+  if (Number(ev?.dir) !== 1 || !isCSChannel2Event(ev)) return null;
+  const analysis = ev.analysis;
+  const fragment = analysis.compression?.fragmentation;
+  if (analysis.analysis_authoritative !== true
+      || analysis.crypto?.decrypt_status !== "crc_validated"
+      || analysis.validation?.parse_status !== "valid"
+      || analysis.validation?.display_status !== "fragment_reassembled"
+      || analysis.validation?.crc_match !== true
+      || analysis.compression?.status !== "fragment_snappy_ok"
+      || fragment?.schema !== "tcpv.cschannel2.fragment.v1"
+      || fragment.complete !== true
+      || analysis.display_mapping?.full_pay !== "fragment_reassembled_plaintext") return null;
+  let applicationBytes = cs2VerifiedApplicationView(ev)?.bytes || [];
+  if (!applicationBytes.length) {
+    const expectedLength = Number(analysis.plaintext_presentation?.actual_length);
+    const savedLength = Number(ev.full_len);
+    const prefix = bytesFromHexPrefix(ev.full_pfx, 64);
+    if (Number.isSafeInteger(expectedLength) && expectedLength >= 43
+        && savedLength === expectedLength && prefix.length >= 23) applicationBytes = prefix;
+  }
+  const associationHex = cs2MrpcsAssociationHex(applicationBytes);
+  if (!associationHex) return null;
+  const resources = new Map();
+  for (const node of analysis.plaintext_presentation?.root?.children || []) {
+    const layers = node?.tersafe_layers?.schema === "tcpv.tersafe.layers.v1"
+      ? node.tersafe_layers.layers || [] : [];
+    for (const layer of layers) {
+      const report = String(layer?.report_code || "").toLowerCase();
+      const parent = String(layer?.parent_report_code || "").toLowerCase();
+      const resource = layer?.mrpcs_resource || layer?.root?.mrpcs_resource;
+      if (report !== "0x010a0022" || !["0x010a0008", "0x010a0009"].includes(parent)
+          || resource?.schema !== "tcpv.cschannel2.mrpcs-resource.v1") continue;
+      const resourceName = String(resource.resource_name || "");
+      if (!/^mrpcs_[a-z0-9_.-]{1,112}\.data$/i.test(resourceName)) continue;
+      resources.set(resourceName.toLowerCase(), {
+        resourceName,
+        archiveLength: Number(resource.archive_length || 0),
+        archiveCrc32: String(resource.archive_crc32 || ""),
+        reportCode: report,
+        parentReportCode: parent,
+        fragmentCount: Number(fragment.fragment_count || 0),
+        associationHex,
+      });
+    }
+  }
+  return resources.size === 1 ? [...resources.values()][0] : null;
+}
+
+function buildCs2MrpcsRelationshipAnnotations(events, previewLookup = cs2GetSavedPreview) {
+  const sorted = (Array.isArray(events) ? events : [])
+    .filter((ev) => ev && Number.isFinite(Number(ev.seq)))
+    .slice()
+    .sort((left, right) => Number(left.seq) - Number(right.seq)
+      || String(getEventId(left)).localeCompare(String(getEventId(right))));
+  const pendingByConnection = new Map();
+  const annotations = new Map();
+  for (const ev of sorted) {
+    const seq = Number(ev.seq);
+    const ts = Number(ev.ts || 0);
+    const connectionKey = String(ev.cid || "__current_flow__");
+    const pending = pendingByConnection.get(connectionKey) || [];
+    const active = pending.filter((item) => {
+      const seqGap = seq - item.seq;
+      if (seqGap > 32) return false;
+      if (ts > 0 && item.ts > 0 && ts - item.ts > 2000) return false;
+      return true;
+    });
+    pendingByConnection.set(connectionKey, active);
+    const preview = previewLookup(ev);
+    if (!preview) continue;
+    if (preview.resourceResponse) {
+      active.push({
+        ev,
+        eventId: getEventId(ev),
+        seq,
+        ts,
+        response: preview.resourceResponse,
+      });
+    }
+    if (!preview.receipt || active.length <= 0) continue;
+    const responseIndex = active.findIndex((item) => {
+      const seqGap = seq - item.seq;
+      const timeGap = ts > 0 && item.ts > 0 ? ts - item.ts : null;
+      return item.response.associationHex === preview.receipt.associationHex
+        && seqGap > 0 && seqGap <= 32
+        && (timeGap === null || (timeGap >= 0 && timeGap <= 2000));
+    });
+    if (responseIndex < 0) continue;
+    const [response] = active.splice(responseIndex, 1);
+    const latencyMs = ts >= response.ts && ts - response.ts <= 2000 ? ts - response.ts : null;
+    const receiptId = getEventId(ev);
+    annotations.set(response.eventId, {
+      kind: "resource_response",
+      resourceName: response.response.resourceName,
+      receiptEventId: receiptId,
+      receiptSeq: seq,
+      latencyMs,
+    });
+    annotations.set(receiptId, {
+      kind: "resource_receipt",
+      resourceName: response.response.resourceName,
+      responseEventId: response.eventId,
+      responseSeq: response.seq,
+      latencyMs,
+    });
+  }
+  return annotations;
+}
+
 function cs2CompactReportCounts(ev, summaryText) {
   const counts = new Map();
   const count = (code) => counts.set(code, (counts.get(code) || 0) + 1);
@@ -19175,9 +19434,22 @@ let cs2SavedPreviewFailed = new WeakSet();
 const cs2SavedPreviewWatches = new Map();
 let cs2SavedPreviewObserver;
 const cs2PreviewInFlight = new Set();
+let cs2MrpcsRelationshipAnnotations = new Map();
+let cs2MrpcsRelationshipSignature = "";
 let cs2ReportFilterQueue = [];
 let cs2ReportFilterCursor = 0;
 let cs2ReportFilterRenderTimer = 0;
+
+function rebuildCs2MrpcsRelationshipAnnotations(events = state.events) {
+  const next = buildCs2MrpcsRelationshipAnnotations(events);
+  const signature = String(state.flowId || "") + "|" + JSON.stringify(
+    [...next.entries()].map(([eventId, item]) => [eventId, item]),
+  );
+  if (signature === cs2MrpcsRelationshipSignature) return false;
+  cs2MrpcsRelationshipSignature = signature;
+  cs2MrpcsRelationshipAnnotations = next;
+  return true;
+}
 
 function cs2GetSavedPreview(ev) {
   if (cs2SavedPreviewCache.has(ev)) return cs2SavedPreviewCache.get(ev);
@@ -19252,6 +19524,9 @@ function cs2LoadSavedPreview(ev, chip = null, item = null) {
       schedulePreviewOffsetRender();
     }
     cs2SavedPreviewCache.set(ev, cs2SavedPreviewMetadata(detail));
+    if (rebuildCs2MrpcsRelationshipAnnotations(state.events)) {
+      schedulePreviewOffsetRender();
+    }
     if (chip) cs2RefreshWatchedRow(chip, item);
   }).catch(() => {
     if (flow === state.flowId && generation === state.syncToken) cs2SavedPreviewFailed.add(ev);
@@ -19346,6 +19621,56 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
       fileChip.title = "文件：" + (more ? saved.files.slice(1).join(" · ") : filename);
       strip.appendChild(fileChip);
     }
+  }
+  const relationship = cs2MrpcsRelationshipAnnotations.get(getEventId(ev));
+  if (saved?.resourceResponse) {
+    const responseChip = document.createElement("span");
+    responseChip.className = "summary-insight-chip cs2-summary-resource-response";
+    const resource = mrpcsCompactResourceName(saved.resourceResponse.resourceName);
+    const receiptText = relationship?.kind === "resource_response"
+      ? " · 回执 #" + relationship.receiptSeq
+        + (Number.isFinite(relationship.latencyMs) ? " · " + relationship.latencyMs + " ms" : "")
+      : " · 等待关联回执";
+    responseChip.textContent = "MRPCS 资源响应 · 已重组 · " + resource + receiptText;
+    responseChip.title = [
+      saved.resourceResponse.resourceName,
+      saved.resourceResponse.archiveLength ? "归档 " + saved.resourceResponse.archiveLength + " B" : "",
+      saved.resourceResponse.archiveCrc32 ? "CRC " + saved.resourceResponse.archiveCrc32 : "",
+      saved.resourceResponse.fragmentCount ? saved.resourceResponse.fragmentCount + " 个分片已重组" : "",
+      relationship?.receiptEventId ? "对应回执 " + relationship.receiptEventId : "尚未在已载入事件中找到唯一回执",
+    ].filter(Boolean).join(" · ");
+    strip.appendChild(responseChip);
+  }
+  if (saved?.receipt) {
+    const receiptChip = document.createElement("span");
+    receiptChip.className = "summary-insight-chip cs2-summary-resource-receipt";
+    if (relationship?.kind === "resource_receipt") {
+      const resource = mrpcsCompactResourceName(relationship.resourceName);
+      receiptChip.textContent = "资源响应回执 · " + resource + " · 对应 #" + relationship.responseSeq
+        + (Number.isFinite(relationship.latencyMs) ? " · " + relationship.latencyMs + " ms" : "");
+      receiptChip.title = "43 B 应用明文 · 正文 0 B · 对应完整资源响应 "
+        + relationship.responseEventId + " · 只证明响应已回执，不等于文件已写入或加载成功";
+    } else {
+      receiptChip.textContent = "应用回执 · 43 B 空正文";
+      receiptChip.title = "精确 43 字节回执形状 · 当前已载入事件中未找到唯一资源响应；不能单独判定下载完成";
+    }
+    strip.appendChild(receiptChip);
+  }
+  for (const statusReport of saved?.statusReports?.slice(0, 2) || []) {
+    const statusChip = document.createElement("span");
+    statusChip.className = "summary-insight-chip cs2-summary-resource-status";
+    statusChip.textContent = "MRPCS 资源状态报告 · "
+      + mrpcsCompactResourceName(statusReport.resourceName) + " · stat " + statusReport.status;
+    statusChip.title = [
+      statusReport.reportCode,
+      statusReport.resourceName,
+      "model " + statusReport.model,
+      "ver " + statusReport.version,
+      "inc_id " + statusReport.incId,
+      "obf_id " + statusReport.obfId,
+      "它是独立状态记录，不是 43 B 回执",
+    ].join(" · ");
+    strip.appendChild(statusChip);
   }
   const constructor = cs2ConstructorEvidence(ev, summary);
   if (constructor) {
@@ -19885,7 +20210,20 @@ function cs2SharedComparableChild(rawBytes, index, recordStart) {
     xorCommonPreview: className === "binary-like-leaf" || Number(reportCode) === 0x0102000a
       ? summarizeCommonFixedXor(record, reportCode) : "",
   };
-  return attachLocalChildSemantic(child, record);
+  attachLocalChildSemantic(child, record);
+  const receipt = cs2MrpcsEmptyAckInfo(record);
+  if (receipt) {
+    child.mrpcsResourceReceipt = receipt;
+    child.semanticRole = "application_empty_ack_candidate";
+    child.semanticCategory = "response.ack_candidate";
+    child.semanticLabel = "应用回执候选 · 43 B 空正文";
+    child.semanticTier = "observed";
+    child.semanticEvidence = ["exact_43_byte_shape", "status_2", "empty_body", "not_download_success"];
+    child.valuePreview = "应用回执候选 · 正文 0 B · 需结合相邻响应确认";
+  }
+  const statusReport = cs2MrpcsStatusReportInfo(record, reportCode);
+  if (statusReport) child.mrpcsStatusReport = statusReport;
+  return child;
 }
 
 function cs2SharedComparablePayload(presentation, applicationBytes) {
@@ -19899,9 +20237,11 @@ function cs2SharedComparablePayload(presentation, applicationBytes) {
   const children = [];
   for (const [index, item] of items.entries()) {
     const payloadNode = cs2SharedPayloadNode(item);
+    const completeNode = cs2NodeRange(item, source);
     const raw = cs2NodeRange(payloadNode, source);
-    if (!raw.length) continue;
-    const displayed = cs2SharedDeepestVerifiedBytes(raw);
+    const receipt = cs2MrpcsEmptyAckInfo(completeNode);
+    if (!completeNode.length || (!raw.length && !receipt)) continue;
+    const displayed = receipt ? completeNode : cs2SharedDeepestVerifiedBytes(raw);
     const start = bytes.length;
     bytes.push(...displayed);
     children.push(cs2SharedComparableChild(displayed, index, start));
@@ -20523,6 +20863,24 @@ function cs2SavedPreviewMetadata(ev) {
   const {counts: outer} = cs2CompactReportCounts(ev);
   const inner = new Map();
   const files = new Map();
+  const statusReports = new Map();
+  const receipt = typeof cs2MrpcsReceiptInfoForEvent === "function"
+    ? cs2MrpcsReceiptInfoForEvent(ev) : null;
+  const resourceResponse = typeof cs2MrpcsResourceResponseInfo === "function"
+    ? cs2MrpcsResourceResponseInfo(ev) : null;
+  const collectStatus = (record, code = null) => {
+    if (typeof cs2MrpcsStatusReportInfo !== "function") return;
+    const status = cs2MrpcsStatusReportInfo(record, code);
+    if (!status) return;
+    const key = [
+      status.reportCode,
+      status.resourceName,
+      status.status,
+      status.incId,
+      status.obfId,
+    ].join("|");
+    statusReports.set(key, status);
+  };
   // Use only the viewer's saved, observed text fields; do not examine wire bytes.
   const collectFiles = (root) => {
     const stack = [root];
@@ -20548,10 +20906,16 @@ function cs2SavedPreviewMetadata(ev) {
     const report = "0x" + layerBytes.slice(6, 10).map(byte => byte.toString(16).padStart(2, "0")).join("");
     if (report !== code.toLowerCase()) return;
     inner.set(report, (inner.get(report) || 0) + 1);
+    collectStatus(layerBytes, report);
     if (files.size < 24 && cs2ValidCoordinateTree(root, length, "tersafe_inner_plaintext")) collectFiles(root);
   };
   collectFiles(view.root);
   for (const node of view.root.children || []) {
+    if (typeof cs2NodeRange === "function" && typeof cs2SharedPayloadNode === "function") {
+      const payloadNode = cs2SharedPayloadNode(node);
+      const directRecord = cs2NodeRange(payloadNode, bytes);
+      collectStatus(directRecord, cs2ReportCode(node) || cs2ReportCode(payloadNode));
+    }
     if (application.uncompressed && /^node\[\d+\]$/.test(node.name)) {
       const raw = cs2NodeRange(cs2SharedPayloadNode(node), bytes);
       // Reuse the same bounded, CRC-checked inner decoder as the detail panel.
@@ -20573,7 +20937,14 @@ function cs2SavedPreviewMetadata(ev) {
       if (result) addLayer(result.nested.report_code, result.nested.length, result.bytes, result.root);
     }
   }
-  return {outer, inner, files: [...files.values()]};
+  return {
+    outer,
+    inner,
+    files: [...files.values()],
+    receipt,
+    resourceResponse,
+    statusReports: [...statusReports.values()],
+  };
 }
 
 function appendCS2NestedTerSafe(card, section, outer) {
@@ -21234,6 +21605,7 @@ function applyEventPayloadDetail(ev, detail) {
   ev.__tcpvUagameEnvelopeCache = null;
   ev.__tcpvGcloudProtoCache = null;
   ev.__tcpvGcloudCommandCache = null;
+  if (typeof cs2SavedPreviewCache !== "undefined") cs2SavedPreviewCache.delete(ev);
   return true;
 }
 
@@ -21844,6 +22216,7 @@ function renderEvents() {
   else if (prevCurrentHitId && nextHitEventIds.includes(prevCurrentHitId)) state.hitCursor = nextHitEventIds.indexOf(prevCurrentHitId);
   else state.hitCursor = Math.min(Math.max(state.hitCursor, 0), nextHitEventIds.length - 1);
   const visibleEvents = filteredEvents;
+  rebuildCs2MrpcsRelationshipAnnotations(state.events);
   const mrpcsVisibleCandidatesChanged = syncMrpcsVisibleObservationCandidates(visibleEvents);
   const hitIndexes = new Map(nextHitEventIds.map((id, index) => [id, index]));
   const autoExpandIds = collectAutoExpandIds(visibleEvents, expandMode);
@@ -22055,7 +22428,11 @@ function renderEvents() {
       try {
         await ensureEventPayload(ev, flowIdAtStart, eventId);
         if (!wrap.isConnected || state.flowId !== flowIdAtStart) return;
-        if (isCSChannel2Event(ev)) syncSummaryInsightStrip(summary, ev, summaryText);
+        if (isCSChannel2Event(ev)) {
+          const relationshipsChanged = rebuildCs2MrpcsRelationshipAnnotations(state.events);
+          syncSummaryInsightStrip(summary, ev, summaryText);
+          if (relationshipsChanged) schedulePreviewOffsetRender();
+        }
         syncSummaryHiBadge(summary, ev);
         syncSummaryTimestampBadge(summary, ev);
         syncSummaryIdfvBadge(summary, ev, summaryText);
