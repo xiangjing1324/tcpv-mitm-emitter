@@ -22697,7 +22697,7 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   unsupported_gcloud_replay_mode: "不支持的轻量内容替换方式",
   gcloud_constructor_busy: "GCloud 正在构造",
   gcloud_core_8091_target_required: "仅支持 Core 8091 GCloud",
-  gcloud_vv_aux_probe_unavailable: "当前 Core 连接不支持 vv aux 探测",
+  gcloud_vv_aux_probe_unavailable: "当前 Core 连接不支持 vv 大小探测",
   vv_aux_probe_no_005f_match: "候选范围内没有匹配的 005f 下发",
   vv_aux_probe_matched_005f: "已命中匹配的 005f 下发",
   target_context_changed: "连接已经变化，请刷新",
@@ -23310,7 +23310,7 @@ async function submitAccountControl(identity, channel, profile, channelState, op
   const actionLabel = operation === "replace_next_light"
     ? "替换下个轻量上报"
     : operation === "probe_vv_aux"
-      ? "vv aux 探测"
+      ? "vv 大小探测"
       : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
@@ -23329,7 +23329,7 @@ async function submitAccountControl(identity, channel, profile, channelState, op
         channel,
         identity,
         String(result.request_id),
-        isVvAuxProbe ? 160 : 48,
+        isVvAuxProbe ? 300000 : 48,
       );
     }
     const ok = result?.success === true && String(result?.status || "") === "delivered";
@@ -23337,6 +23337,9 @@ async function submitAccountControl(identity, channel, profile, channelState, op
       result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
       result?.matched_aux ? `aux=${String(result.matched_aux)}` : "",
+      Number(result?.observed_archive_length) > 0
+        ? `分片声明=${Number(result.observed_archive_length)}B`
+        : "",
     ].filter(Boolean).join(" · ") : "";
     const isReplay = channel === "gcloud" && operation === "replace_next_light";
     const replayReceipt = ok && isReplay ? " · 已复制最近请求并等待下一条轻量上报" : "";

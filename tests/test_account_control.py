@@ -153,7 +153,7 @@ const accountControlReason = reason => String(reason);
 const submitAccountControl = () => {};
 '''+source[start:end]+r'''
 const actions = [{
-  key: "probe_vv_aux", label: "vv aux 探测", description: "probe",
+  key: "probe_vv_aux", label: "vv 大小探测", description: "命中 005f 后自动停止",
 }];
 const core = accountControlChannelNode("Core", "gcloud", {
   ready: true, online: true, reason: "partial_ready", profile_states: {},
@@ -163,7 +163,7 @@ const other = accountControlChannelNode("alice", "gcloud", {
   ready: true, online: true, reason: "ready", profile_states: {},
   request_replay: {ready: true, reason: "ready"},
 }, [], actions).children[1].children[0];
-if (core.textContent !== "vv aux 探测" || core.disabled) process.exit(2);
+if (core.textContent !== "vv 大小探测" || core.disabled) process.exit(2);
 if (!core.title.includes("命中 005f 后自动停止")) process.exit(3);
 if (!other.disabled) process.exit(4);
 process.stdout.write(JSON.stringify({core: core.title, other: other.title}));
@@ -181,8 +181,9 @@ process.stdout.write(JSON.stringify({core: core.title, other: other.title}));
     def test_vv_aux_probe_waits_for_long_running_status_and_shows_match(self) -> None:
         source = APP_JS.read_text()
         self.assertIn("waitForAccountControlResult(channel, identity, requestId, maxAttempts = 48)", source)
-        self.assertIn("isVvAuxProbe ? 160 : 48", source)
+        self.assertIn("isVvAuxProbe ? 300000 : 48", source)
         self.assertIn('result?.matched_aux ? `aux=${String(result.matched_aux)}`', source)
+        self.assertIn("result?.observed_archive_length", source)
         self.assertIn('operation === "probe_vv_aux"', source)
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
