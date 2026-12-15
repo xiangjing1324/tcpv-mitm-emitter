@@ -400,6 +400,12 @@ function installPreviewSummaryStyles() {
       --summary-chip-line: rgba(56, 189, 248, 0.34);
       font-weight: 800;
     }
+    .summary-insight-constructor {
+      --summary-chip-color: #86efac;
+      --summary-chip-bg: rgba(34, 197, 94, 0.16);
+      --summary-chip-line: rgba(74, 222, 128, 0.48);
+      font-weight: 900;
+    }
     .summary-insight-proto {
       --summary-chip-color: #d9f99d;
       --summary-chip-bg: rgba(132, 204, 22, 0.12);
@@ -9306,11 +9312,56 @@ function gcloudValidationSummaryInsights(ev) {
   return out;
 }
 
+function gcloudManualConstructorEvidence(ev, summaryText = "") {
+  const transport = gcloudProducerTransport(ev);
+  const annotationSource = [
+    String(summaryText || ev?.summary || ""),
+    Array.isArray(transport.frame_annotations)
+      ? transport.frame_annotations.join(" ")
+      : String(transport.frame_annotations || ""),
+  ].filter(Boolean).join(" ");
+  const field = (name) => String(
+    transport[name]
+    || new RegExp(`(?:^|\\s)${name}=([^\\s]+)`, "i").exec(annotationSource)?.[1]
+    || ""
+  ).trim();
+  const role = field("constructor_role");
+  const reportCode = field("constructor_report").toLowerCase();
+  const verified = field("backend_roundtrip_verified").toLowerCase();
+  const direction = normalizeGcloudDirection(ev, transport);
+  if (
+    role !== "manual_injection"
+    || reportCode !== "0x010a0057"
+    || direction !== "inbound"
+    || !["1", "true", "yes"].includes(verified)
+  ) return null;
+  const rawProfile = field("constructor_profile");
+  const profile = rawProfile.replace(/^gcloud_/i, "") || "MRPCS";
+  const resource = field("constructor_resource").replaceAll("+", " + ");
+  const requestId = field("constructor_request");
+  return {
+    kind: "constructor",
+    profile,
+    reportCode,
+    resource,
+    requestId,
+    text: `构造响应↓ ${reportCode} · ${profile}`,
+    title: [
+      "服务端→客户端真实注入，不是客户端请求",
+      `内层 MRPCS report=${reportCode}`,
+      resource ? `资源=${resource}` : "",
+      requestId ? `request=${requestId}` : "",
+      "后端往返校验已通过",
+    ].filter(Boolean).join(" · "),
+  };
+}
+
 function buildGcloudSummaryInsights(ev, summaryText = "") {
-  if (!isGcloud65010Summary(summaryText || (ev && ev.summary), ev)) return [];
+  const constructor = gcloudManualConstructorEvidence(ev, summaryText);
+  if (!isGcloud65010Summary(summaryText || (ev && ev.summary), ev) && !constructor) return [];
   const info = analyzeGcloudEvent(ev, summaryText);
-  if (!info) return [];
-  const out = [];
+  if (!info) return constructor ? [constructor] : [];
+  const out = constructor ? [constructor] : [];
   if (info.kind === "control") {
     const direction = normalizeGcloudDirection(ev, info.meta);
     const control = info.control || null;
@@ -11010,7 +11061,8 @@ function buildSummaryInsightStrip(ev, summaryText) {
   const hasStructuredSemantic = !!(
     ev && ev.analysis && typeof ev.analysis === "object" && ev.analysis.schema === "tersafe.semantic.v1"
   );
-  const isGcloud = isGcloud65010Summary(summaryText, ev);
+  const isGcloud = isGcloud65010Summary(summaryText, ev)
+    || !!gcloudManualConstructorEvidence(ev, summaryText);
   const isWssJson = isWssJsonSummary(summaryText, ev);
   if (!isDecodedFlowEvent(ev, summaryText) && !hasStructuredSemantic && !isGcloud && !isWssJson) return null;
   const candidates = isGcloud
@@ -11060,7 +11112,10 @@ function syncSummaryInsightStrip(summaryNode, ev, summaryText = "") {
   for (const node of summaryNode.querySelectorAll(".summary-insights")) {
     node.remove();
   }
-  const collapsedGcloud = isGcloud65010Summary(summaryText, ev)
+  const collapsedGcloud = (
+    isGcloud65010Summary(summaryText, ev)
+    || !!gcloudManualConstructorEvidence(ev, summaryText)
+  )
     && !state.expandedIds.has(getEventId(ev));
   const strip = collapsedGcloud
     ? buildCompactGcloudSummaryStrip(ev, summaryText)
@@ -11125,20 +11180,33 @@ function compactGcloudReportInsight(summaryText = "") {
 
 function buildCompactGcloudSummaryStrip(ev, summaryText = "") {
   const summary = String(summaryText || (ev && ev.summary) || "");
+  const constructor = typeof gcloudManualConstructorEvidence === "function"
+    ? gcloudManualConstructorEvidence(ev, summary)
+    : null;
   const category = readSummaryValue(summary, "gcloud_observation_category");
   const command = readSummaryValue(summary, "command");
   const name = readSummaryValue(summary, "gcloud_observation_command");
   const verified = readSummaryValue(summary, "gcloud_observation_command_names_verified") === "1";
   // Static name translation only; never fetch/decode a body to label a row.
   const text = verified && name ? gcloudCommandDisplay(name) : [command, category || "命令未确认"].filter(Boolean).join(" · ");
-  if (!text) return null;
+  if (!text && !constructor) return null;
   const strip = document.createElement("span");
   strip.className = "summary-insights";
-  const chip = document.createElement("span");
-  chip.className = "summary-insight-chip summary-insight-gcloud";
-  chip.textContent = text;
-  chip.title = "列表仅使用已捕获摘要；展开时才获取正文并解析协议。";
-  strip.appendChild(chip);
+  if (constructor) {
+    const constructorChip = document.createElement("span");
+    constructorChip.className = "summary-insight-chip summary-insight-constructor";
+    constructorChip.textContent = constructor.text;
+    constructorChip.title = constructor.title;
+    constructorChip.setAttribute("aria-label", constructor.title);
+    strip.appendChild(constructorChip);
+  }
+  if (text) {
+    const chip = document.createElement("span");
+    chip.className = "summary-insight-chip summary-insight-gcloud";
+    chip.textContent = text;
+    chip.title = "列表仅使用已捕获摘要；展开时才获取正文并解析协议。";
+    strip.appendChild(chip);
+  }
   const reportInsight = compactGcloudReportInsight(summary);
   if (reportInsight) {
     const reportChip = document.createElement("span");
@@ -17783,7 +17851,10 @@ function syncMrpcsSummaryBadge(summaryNode, eventOrId) {
     const isDirectRequest = annotation.businessRole === "request_005b";
     const isAliasRequest = annotation.businessRole === "alias_request_0061";
     const isRequest = isDirectRequest || isAliasRequest;
-    badge.appendChild(document.createTextNode(`${isRequest ? "MRPCS请求↑" : "MRPCS引用"} `));
+    const direction = Number(annotation.dir) === 0
+      ? "上行提及↑"
+      : Number(annotation.dir) === 1 ? "下行提及↓" : "提及↕";
+    badge.appendChild(document.createTextNode(`${isRequest ? "MRPCS请求↑" : `MRPCS${direction}`} `));
     const businessNames = normalizeMrpcsNames(annotation.businessNames);
     const displayAnnotation = isRequest && businessNames.length > 0
       ? { ...annotation, currentNames: businessNames, beforeNames: [] }
@@ -17811,7 +17882,7 @@ function syncMrpcsSummaryBadge(summaryNode, eventOrId) {
       : isAliasRequest
         ? `业务角色证据：客户端出站 CSAceSendAntiDataNtf 的当前发送侧同一条完整 TSS 记录同时包含 report=0x010a0061 与 ${businessNameText}；0061 的 opaque A/B 身份用于绑定下一次 005f 下发，因此标为资源身份请求，不把它称为上一批反馈或 ACK。`
       : annotation.currentNames && annotation.currentNames.length > 0
-        ? "当前发送侧直接包含 MRPCS 文件名，但没有足够结构证据把它命名为请求或反馈。"
+        ? "当前包直接包含 MRPCS 文件名，但没有足够结构证据把它命名为请求、反馈或构造响应；方向只按真实包方向显示。"
         : "只有修改前载荷包含 MRPCS 文件名；当前发送侧没有对应文件名证据，因此不建立请求或 005f 下发关联。";
     badge.title = referenceTitle + (annotation.matched
       ? annotation.relation === "before_transfer"
@@ -23173,6 +23244,62 @@ async function revealGcloudRequestReplayReceipt(flowId, requestId) {
   return false;
 }
 
+function findGcloudManualConstructorReceipt(requestId) {
+  const receipt = String(requestId || "").trim().slice(0, 12);
+  if (!receipt) return null;
+  const marker = `constructor_request=${receipt}`;
+  for (let index = state.events.length - 1; index >= 0; index -= 1) {
+    const event = state.events[index];
+    const summary = String(event?.summary || "");
+    if (
+      summary.includes("constructor_role=manual_injection")
+      && summary.includes("constructor_report=0x010a0057")
+      && summary.includes("backend_roundtrip_verified=1")
+      && summary.includes(marker)
+      && Number(event?.dir) === 1
+    ) {
+      return event;
+    }
+  }
+  return null;
+}
+
+async function revealGcloudManualConstructorReceipt(flowId, requestId) {
+  const targetFlowId = String(flowId || "").trim();
+  const receipt = String(requestId || "").trim();
+  if (!targetFlowId || !receipt) return false;
+
+  for (let attempt = 0; attempt < 80; attempt += 1) {
+    if (attempt === 0 || attempt % 8 === 0) await loadFlows(false);
+    const targetExists = state.flows.some(
+      item => String(item?.account || "") === targetFlowId
+    );
+    if (targetExists) {
+      if (state.flowId !== targetFlowId || attempt === 0) {
+        await selectFlow(targetFlowId);
+      } else {
+        await syncLatestEvents({
+          drain: true,
+          maxPages: GCLOUD_INITIAL_DRAIN_PAGES,
+          force: true,
+        });
+      }
+      const event = findGcloudManualConstructorReceipt(receipt);
+      if (event) {
+        state.replayReceiptEventId = getEventId(event);
+        renderEvents();
+        const node = findEventNodeById(state.replayReceiptEventId);
+        if (node) {
+          node.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        return true;
+      }
+    }
+    await new Promise(resolve => window.setTimeout(resolve, 250));
+  }
+  return false;
+}
+
 async function submitAccountControl(identity, channel, profile, channelState, operation = "") {
   const busyKey = `${identity}|${channel}`;
   if (state.accountControl.busy.has(busyKey)) return;
@@ -23224,6 +23351,17 @@ async function submitAccountControl(identity, channel, profile, channelState, op
         revealed
           ? `${identity} · GCloud ${actionLabel}：已完成并展开对应 Preview`
           : `${identity} · GCloud ${actionLabel}：仍在等待对应轻量上报`,
+        "success",
+      );
+    } else if (ok && channel === "gcloud" && result?.request_id) {
+      const revealed = await revealGcloudManualConstructorReceipt(
+        String(channelState?.flow_id || ""),
+        String(result.request_id),
+      );
+      setAccountControlMessage(
+        revealed
+          ? `${identity} · GCloud ${actionLabel}：已完成并定位到入站 0x010a0057 构造响应`
+          : `${identity} · GCloud ${actionLabel}：已完成，但暂未在当前列表定位到 0x010a0057 回执`,
         "success",
       );
     }

@@ -1007,6 +1007,13 @@ badge = render({{
 if (!badge.textContent.includes('MRPCS请求↑') || !badge.textContent.includes('0061') || !badge.textContent.includes('30s未见下发')) throw new Error('verified 0061 alias request was not identified');
 if (!badge.title.includes('opaque A/B') || !badge.title.includes('不把它称为上一批反馈或 ACK')) throw new Error('0061 business role boundary was not explained');
 badge = render({{
+  type: 'reference', dir: 0, filename: 'mrpcs_i_v_ic.data', currentNames: ['mrpcs_i_v_ic.data'], beforeNames: [],
+  businessRole: '', businessNames: [], reportCodes: [0x010a0009], matched: true,
+  relation: 'after_transfer', deltaMs: 4860, indexComplete: true,
+}});
+if (!badge.textContent.includes('MRPCS上行提及↑') || badge.textContent.includes('MRPCS引用') || badge.textContent.includes('构造响应')) throw new Error('generic outbound 0009 reference still looks like a constructor/request');
+if (!badge.title.includes('没有足够结构证据')) throw new Error('generic reference evidence boundary was not explained');
+badge = render({{
   type: 'reference', filename: 'mrpcs_current.data', currentNames: ['mrpcs_current.data'], beforeNames: ['mrpcs_before.data'],
   businessRole: 'alias_request_0061', businessNames: ['mrpcs_current.data'], reportCodes: [0x010a0061], beforeReportCodes: [0x010a005b],
   matched: false, relation: '', deltaMs: null, indexComplete: true,
