@@ -22623,6 +22623,10 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_server_key_invalid: "等待 GCloud 服务端密钥",
   unsupported_gcloud_replay_mode: "不支持的轻量内容替换方式",
   gcloud_constructor_busy: "GCloud 正在构造",
+  gcloud_core_8091_target_required: "仅支持 Core 8091 GCloud",
+  gcloud_vv_aux_probe_unavailable: "当前 Core 连接不支持 vv aux 探测",
+  vv_aux_probe_no_005f_match: "候选范围内没有匹配的 005f 下发",
+  vv_aux_probe_matched_005f: "已命中匹配的 005f 下发",
   target_context_changed: "连接已经变化，请刷新",
   gcloud_target_changed: "连接已经变化，请刷新",
   command_queue_full: "构造队列已满",
@@ -22959,8 +22963,11 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       button.type = "button";
       button.className = "account-control-action";
       button.textContent = String(action?.label || key);
-      const actionReady = replay.ready === true
-        && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
+      const isVvAuxProbe = key === "probe_vv_aux";
+      const actionReady = isVvAuxProbe
+        ? channel.ready === true && identity.toLowerCase() === "core"
+        : replay.ready === true
+          && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
       const sequence = Number(replay.source_sequence);
       const sequenceText = Number.isInteger(sequence)
         ? `0x${sequence.toString(16).padStart(8, "0")}`
@@ -22968,7 +22975,9 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       const blockedReason = actionReady
         ? ""
         : accountControlReason(
-            replay.next_light_continuous === true
+            isVvAuxProbe
+              ? (identity.toLowerCase() === "core" ? channel.reason : "gcloud_core_8091_target_required")
+              : replay.next_light_continuous === true
               ? "continuous_light_resource_replacement_active"
               : replay.next_light_armed === true
               ? "next_light_replacement_armed"
@@ -22976,8 +22985,8 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
           );
       button.title = [
         String(action?.description || ""),
-        `最近请求序号=${sequenceText}`,
-        Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
+        isVvAuxProbe ? "固定当前 vv CRC/长度，命中 005f 后自动停止" : `最近请求序号=${sequenceText}`,
+        !isVvAuxProbe && Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
         replay.next_light_continuous === true
           ? `资源持续替换=${String(replay.active_profile || "已开启")}`
           : replay.next_light_armed === true
@@ -23096,9 +23105,9 @@ async function refreshAccountControlPanel({ quiet = false } = {}) {
   }
 }
 
-async function waitForAccountControlResult(channel, identity, requestId) {
+async function waitForAccountControlResult(channel, identity, requestId, maxAttempts = 48) {
   const params = new URLSearchParams({ channel, identity, request_id: requestId });
-  for (let attempt = 0; attempt < 48; attempt += 1) {
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const result = await apiJson(`/api/control/v1/status?${params.toString()}`);
     if (["delivered", "failed", "unknown"].includes(String(result?.status || ""))) return result;
     await new Promise(resolve => window.setTimeout(resolve, 250));
@@ -23171,7 +23180,9 @@ async function submitAccountControl(identity, channel, profile, channelState, op
   renderAccountControlPanel(state.accountControl.snapshot || {});
   const actionLabel = operation === "replace_next_light"
     ? "替换下个轻量上报"
-    : profile;
+    : operation === "probe_vv_aux"
+      ? "vv aux 探测"
+      : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
     let result = await apiPostJson("/api/control/v1/commands", {
@@ -23183,13 +23194,20 @@ async function submitAccountControl(identity, channel, profile, channelState, op
       target_flow_id: String(channelState?.flow_id || ""),
       target_account: String(channelState?.account || ""),
     });
+    const isVvAuxProbe = channel === "gcloud" && operation === "probe_vv_aux";
     if (String(result?.status || "") === "queued" && result?.request_id) {
-      result = await waitForAccountControlResult(channel, identity, String(result.request_id));
+      result = await waitForAccountControlResult(
+        channel,
+        identity,
+        String(result.request_id),
+        isVvAuxProbe ? 160 : 48,
+      );
     }
     const ok = result?.success === true && String(result?.status || "") === "delivered";
     const metadataReceipt = ok ? [
       result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
+      result?.matched_aux ? `aux=${String(result.matched_aux)}` : "",
     ].filter(Boolean).join(" · ") : "";
     const isReplay = channel === "gcloud" && operation === "replace_next_light";
     const replayReceipt = ok && isReplay ? " · 已复制最近请求并等待下一条轻量上报" : "";

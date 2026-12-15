@@ -139,6 +139,53 @@ process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textCon
         self.assertIn("0x00000029", buttons[0]["title"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
+    def test_core_vv_aux_probe_button_does_not_require_request_replay(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        script = r'''
+const document = {createElement(tag) { return {
+  tag, children: [], append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); }, addEventListener() {},
+}; }};
+const state = {accountControl: {busy: new Set()}};
+const accountControlReason = reason => String(reason);
+const submitAccountControl = () => {};
+'''+source[start:end]+r'''
+const actions = [{
+  key: "probe_vv_aux", label: "vv aux 探测", description: "probe",
+}];
+const core = accountControlChannelNode("Core", "gcloud", {
+  ready: true, online: true, reason: "partial_ready", profile_states: {},
+  request_replay: {ready: false, reason: "gcloud_request_missing"},
+}, [], actions).children[1].children[0];
+const other = accountControlChannelNode("alice", "gcloud", {
+  ready: true, online: true, reason: "ready", profile_states: {},
+  request_replay: {ready: true, reason: "ready"},
+}, [], actions).children[1].children[0];
+if (core.textContent !== "vv aux 探测" || core.disabled) process.exit(2);
+if (!core.title.includes("命中 005f 后自动停止")) process.exit(3);
+if (!other.disabled) process.exit(4);
+process.stdout.write(JSON.stringify({core: core.title, other: other.title}));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        rendered = json.loads(result.stdout)
+        self.assertIn("命中 005f 后自动停止", rendered["core"])
+        self.assertIn("gcloud_core_8091_target_required", rendered["other"])
+
+    def test_vv_aux_probe_waits_for_long_running_status_and_shows_match(self) -> None:
+        source = APP_JS.read_text()
+        self.assertIn("waitForAccountControlResult(channel, identity, requestId, maxAttempts = 48)", source)
+        self.assertIn("isVvAuxProbe ? 160 : 48", source)
+        self.assertIn('result?.matched_aux ? `aux=${String(result.matched_aux)}`', source)
+        self.assertIn('operation === "probe_vv_aux"', source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
     def test_live_metadata_changes_the_actual_button_tooltip(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function accountControlChannelNode(")
