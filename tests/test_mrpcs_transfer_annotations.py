@@ -638,16 +638,17 @@ if (liveBuilt.annotations.get('seq119').chunkCrcMatch !== false || liveBuilt.ann
 const summaryOnly = liveBuilt.annotations.get('summary-only');
 if (!summaryOnly || summaryOnly.structuredChunk || summaryOnly.filename || summaryOnly.currentNames.length || summaryOnly.beforeNames.length) throw new Error('summary-only observation inherited an unproven filename');
 const references = [
-  {{ eventId: 'reference-within', ts: base + 15000, flowKey: 'flow-A', cid: 'cid-A', packetLength: 162, businessRole: 'request_005b', businessNames: [filename], reportCodes: [0x010a005b], currentNames: [filename], beforeNames: ['mrpcs_i_v_old.data'] }},
-  {{ eventId: 'reference-after', ts: base + 45000, flowKey: 'flow-A', cid: 'cid-A', packetLength: 220, businessRole: 'request_005b', businessNames: [filename], reportCodes: [0x010a005b], currentNames: [filename], beforeNames: [] }},
-  {{ eventId: 'reference-mixed-variants', ts: base + 15000, flowKey: 'flow-A', cid: 'cid-A', packetLength: 162, businessRole: 'alias_request_0061', businessNames: ['mrpcs_i_v_tl.data'], reportCodes: [0x010a0061], beforeReportCodes: [0x010a005b], currentNames: ['mrpcs_i_v_tl.data'], beforeNames: [filename] }},
-  {{ eventId: 'reference-timeout', ts: base + 5000, flowKey: 'flow-A', cid: 'cid-A', packetLength: 162, currentNames: [filename], beforeNames: [] }},
-  {{ eventId: 'reference-missing-cid', ts: base + 15000, flowKey: 'flow-A', packetLength: 162, currentNames: [filename], beforeNames: [] }},
+  {{ eventId: 'reference-within', ts: base + 15000, flowKey: 'flow-A', cid: 'cid-A', dir: 0, packetLength: 162, businessRole: 'request_005b', businessNames: [filename], reportCodes: [0x010a005b], currentNames: [filename], beforeNames: ['mrpcs_i_v_old.data'] }},
+  {{ eventId: 'reference-after', ts: base + 45000, flowKey: 'flow-A', cid: 'cid-A', dir: 0, packetLength: 220, businessRole: 'request_005b', businessNames: [filename], reportCodes: [0x010a005b], currentNames: [filename], beforeNames: [] }},
+  {{ eventId: 'reference-mixed-variants', ts: base + 15000, flowKey: 'flow-A', cid: 'cid-A', dir: 0, packetLength: 162, businessRole: 'alias_request_0061', businessNames: ['mrpcs_i_v_tl.data'], reportCodes: [0x010a0061], beforeReportCodes: [0x010a005b], currentNames: ['mrpcs_i_v_tl.data'], beforeNames: [filename] }},
+  {{ eventId: 'reference-timeout', ts: base + 5000, flowKey: 'flow-A', cid: 'cid-A', dir: 0, packetLength: 162, currentNames: [filename], beforeNames: [] }},
+  {{ eventId: 'reference-missing-cid', ts: base + 15000, flowKey: 'flow-A', dir: 0, packetLength: 162, currentNames: [filename], beforeNames: [] }},
 ];
 const correlated = correlateMrpcsReferenceAnnotations(references, built, built.annotations);
 if (!(correlated instanceof Map)) throw new Error('correlation did not return a Map');
 const within = correlated.get('reference-within');
 if (!within || within.type !== 'reference' || !within.matched || within.filename !== filename) throw new Error('within-window reference was not matched');
+if (within.dir !== 0) throw new Error('reference packet direction was dropped from the rendered annotation');
 if (within.deltaMs !== 25000 || within.relation !== 'before_transfer' || within.businessRole !== 'request_005b') throw new Error('within-window business/timing metadata mismatch');
 if (JSON.stringify(within.reportCodes) !== JSON.stringify([0x010a005b])) throw new Error('request report evidence was lost');
 if (JSON.stringify(within.currentNames) !== JSON.stringify([filename]) || JSON.stringify(within.beforeNames) !== JSON.stringify(['mrpcs_i_v_old.data']) || JSON.stringify(within.businessNames) !== JSON.stringify([filename])) throw new Error('reference name lineage was lost');

@@ -17308,6 +17308,7 @@ function correlateMrpcsReferenceAnnotations(references, transferBuild, existingA
     const matchedDelta = nextTransfer ? nextDelta : previousDelta;
     annotations.set(eventId, {
       type: "reference",
+      dir: Number(reference.dir),
       filename: matchedTransfer
         ? String(matchedTransfer.filename || "")
         : String(businessNames[0] || currentNames[0] || ""),
@@ -17541,6 +17542,7 @@ function mrpcsAnnotationSignature(annotations) {
   return `${mrpcsObservationIndex.truncated ? 1 : 0}|${mrpcsObservationIndex.failedIds.size}|${Array.from(annotations.entries()).map(([eventId, item]) => [
     eventId,
     item && item.type,
+    item && item.dir,
     item && item.filename,
     item && item.index,
     item && item.count,
