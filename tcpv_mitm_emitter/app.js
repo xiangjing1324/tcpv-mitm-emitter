@@ -19018,36 +19018,74 @@ function cs2RelayEvidence(ev, summaryText) {
   const summary = String(summaryText || ev?.summary || "");
   const detail = isCSChannel2Event(ev) ? ev.analysis?.port_relay : null;
   const route = String(detail?.route || /(?:^|\s)relay_route=([^\s]+)/.exec(summary)?.[1] || "");
-  if (route !== "8092->8091") return null;
+  if (route !== "8092->8091" && route !== "8091->8092" && route !== "8092-local") return null;
   const role = String(detail?.role
     || /(?:^|\s)relay_role=([^\s]+)/.exec(summary)?.[1] || "source_handoff");
   const status = String(detail?.status || /(?:^|\s)relay_status=([^\s]+)/.exec(summary)?.[1] || "unknown");
   const confirmed = detail?.confirmed_delivery === true
     || /(?:^|\s)relay_confirmed=1(?=\s|$)/.test(summary);
-  const sourceForwarded = detail && typeof detail.source_forwarded_to_client === "boolean"
-    ? detail.source_forwarded_to_client : !confirmed && status !== "claimed_timeout_drop_source";
+  const sourceForwardedKey = detail?.direction === "client_to_server"
+    ? "source_forwarded_to_server" : "source_forwarded_to_client";
+  const sourceForwarded = detail && typeof detail[sourceForwardedKey] === "boolean"
+    ? detail[sourceForwardedKey] : !confirmed && status !== "claimed_timeout_drop_source";
   const frameLength = Number(detail?.source_frame_length
     || /(?:^|\s)relay_frame_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const targetFrameLength = Number(detail?.target_frame_length
+    || /(?:^|\s)relay_target_frame_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const sourcePlaintextLength = Number(detail?.source_plaintext_length
+    || /(?:^|\s)relay_plain_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const targetPlaintextLength = Number(detail?.target_plaintext_length
+    || /(?:^|\s)relay_target_plain_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const targetReceived = detail?.target_received === true || role === "target_receive";
+  const failClosedHold = role === "source_stall"
+    && route === "8092-local"
+    && status.startsWith("fail_closed_hold")
+    && sourceForwarded === false;
+  const deliverySucceeded = confirmed
+    && ["delivered", "delivered_after_claim"].includes(status);
+  if (!targetReceived && !deliverySucceeded && !failClosedHold) return null;
   return {
     route,
     role,
     status,
     confirmed,
-    targetReceived: detail?.target_received === true || role === "target_receive",
+    targetReceived,
+    failClosedHold,
     sourceForwarded,
     frameLength: Number.isSafeInteger(frameLength) && frameLength > 0 ? frameLength : 0,
+    targetFrameLength: Number.isSafeInteger(targetFrameLength) && targetFrameLength > 0 ? targetFrameLength : 0,
+    sourcePlaintextLength: Number.isSafeInteger(sourcePlaintextLength) && sourcePlaintextLength > 0 ? sourcePlaintextLength : 0,
+    targetPlaintextLength: Number.isSafeInteger(targetPlaintextLength) && targetPlaintextLength > 0 ? targetPlaintextLength : 0,
+    selection: String(detail?.selection || ""),
+    copyScope: String(detail?.copy_scope
+      || /(?:^|\s)relay_copy_scope=([^\s]+)/.exec(summary)?.[1] || ""),
     reportCode: String(detail?.report_code
       || /(?:^|\s)relay_report=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""),
     eventId: String(detail?.event_id
       || /(?:^|\s)relay_event=([^\s]+)/.exec(summary)?.[1] || ""),
+    deliveryMode: String(detail?.delivery_mode
+      || /(?:^|\s)relay_delivery_mode=([^\s]+)/.exec(summary)?.[1] || "relay"),
+    gcloudFollowupProfile: String(detail?.gcloud_followup_profile
+      || /(?:^|\s)gcloud_followup=([^\s]+)/.exec(summary)?.[1] || ""),
+    gcloudFollowupReason: String(detail?.gcloud_followup_reason
+      || /(?:^|\s)gcloud_followup_status=([^\s]+)/.exec(summary)?.[1] || ""),
   };
 }
 
 function cs2RelayLabel(relay) {
-  if (relay?.targetReceived) return "接收自 8092";
-  if (relay?.confirmed) return "已转交 8091";
-  if (relay && !relay.sourceForwarded) return "8091 已领取 · 待确认";
-  return "转交 8091 未成功";
+  if (relay?.targetReceived) return relay.route === "8091->8092"
+    ? relay.sourcePlaintextLength === 43
+      ? "8092 已接收 8091 的 43 字节整包副本"
+      : "8092 已接收 8091 整包副本"
+    : "接收自 8092";
+  if (relay?.failClosedHold) {
+    if (!relay.gcloudFollowupProfile) return "原响应已滞空";
+    return relay.gcloudFollowupReason === "delivered"
+      ? `原响应已滞空 · Core 8091 GCloud 已构造 ${relay.gcloudFollowupProfile}`
+      : "原响应已滞空 · Core 8091 GCloud 构造失败";
+  }
+  if (relay?.confirmed) return "原响应已滞空 · 已转交 8091";
+  return "";
 }
 
 function cs2ConstructorEvidence(ev, summaryText) {
@@ -19161,14 +19199,34 @@ function appendCS2RelayStatus(panel, relay) {
   if (!panel || !relay) return;
   ensureCS2RelayStyles();
   const relayStatus = document.createElement("div");
-  relayStatus.className = `cs2-relay-status${relay.confirmed ? " cs2-relay-status-confirmed" : ""}`;
+  relayStatus.className = `cs2-relay-status${relay.confirmed || relay.failClosedHold ? " cs2-relay-status-confirmed" : ""}`;
   const relayTitle = document.createElement("strong");
   relayTitle.textContent = cs2RelayLabel(relay);
   const relayMeta = document.createElement("small");
-  const routeState = relay.targetReceived
-    ? "接收端 8091 · 已注入目标客户端流"
-    : relay.sourceForwarded ? "8092 原路保留" : "8092 未再发给原客户端";
-  relayMeta.textContent = `${relay.route.replace("->", " → ")}${relay.frameLength ? ` · 实际 ${relay.frameLength} B · 转发门槛：大于 120 B` : ""}${relay.reportCode ? ` · ${relay.reportCode}` : ""} · event ${relay.eventId || "-"} · ${routeState} · 原包未修改${relay.confirmed ? " · 8091 会话重加密已确认" : ""}`;
+  const routeState = relay.role === "source_stall"
+    ? "8092 原响应滞空 · 未进入 8091"
+    : relay.targetReceived
+      ? relay.route === "8091->8092"
+        ? "接收端 8092 · 已注入目标服务端流"
+        : "接收端 8091 · 已注入目标客户端流"
+      : relay.sourceForwarded ? "8092 原路保留" : "8092 未再发给原客户端";
+  const lengthText = relay.targetReceived && relay.route === "8091->8092"
+    ? `${relay.sourcePlaintextLength ? ` · 源应用 ${relay.sourcePlaintextLength} B` : ""}${relay.targetPlaintextLength ? ` → 目标应用 ${relay.targetPlaintextLength} B` : ""}${relay.frameLength ? ` · 源线帧 ${relay.frameLength} B` : ""}${relay.targetFrameLength ? ` → 目标线帧 ${relay.targetFrameLength} B` : ""}`
+    : relay.frameLength
+      ? ` · 实际 ${relay.frameLength} B${relay.role === "source_handoff" ? " · 转发门槛：大于 120 B" : ""}`
+      : "";
+  const byteState = relay.role === "source_handoff"
+    ? "仅保留观察记录，原响应未下发"
+    : relay.targetReceived && relay.route === "8091->8092"
+      ? "复制完整应用包并按 8092 当前会话重构"
+      : relay.role === "source_stall" ? "源字节未改写" : "原包未修改";
+  const cryptoState = relay.targetReceived && relay.route === "8091->8092"
+    ? " · 8092 会话重构已确认"
+    : relay.confirmed ? " · 8091 会话重加密已确认" : "";
+  const gcloudFollowup = relay.gcloudFollowupProfile
+    ? ` · Core 8091 GCloud追加 ${relay.gcloudFollowupProfile}（${relay.gcloudFollowupReason || "pending"}）`
+    : "";
+  relayMeta.textContent = `${relay.route.replace("->", " → ")}${lengthText}${relay.reportCode ? ` · ${relay.reportCode}` : ""} · event ${relay.eventId || "-"} · ${routeState} · ${byteState}${cryptoState}${gcloudFollowup}`;
   relayStatus.appendChild(relayTitle);
   relayStatus.appendChild(relayMeta);
   const head = panel.querySelector(".child-compare-head");
@@ -19706,12 +19764,16 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
   const relay = cs2RelayEvidence(ev, summary);
   if (relay) {
     const relayChip = document.createElement("span");
-    relayChip.className = `summary-insight-chip cs2-summary-relay${relay.confirmed ? " cs2-summary-relay-confirmed" : ""}`;
+    relayChip.className = `summary-insight-chip cs2-summary-relay${relay.confirmed ? " cs2-summary-relay-confirmed" : ""}${relay.failClosedHold ? " cs2-summary-relay-held" : ""}`;
     relayChip.textContent = cs2RelayLabel(relay);
     relayChip.title = relay.targetReceived
-      ? `8091 已接收 8092 原包，并按 8091 会话重加密注入${relay.frameLength ? ` · ${relay.frameLength} B` : ""} · event ${relay.eventId || "-"}`
+      ? relay.route === "8091->8092"
+        ? `8092 已接收 8091 完整应用包，并按 8092 当前会话重构注入${relay.sourcePlaintextLength ? ` · 源应用 ${relay.sourcePlaintextLength} B` : ""}${relay.targetPlaintextLength ? ` → 目标应用 ${relay.targetPlaintextLength} B` : ""} · event ${relay.eventId || "-"}`
+        : `8091 已接收 8092 原包，并按 8091 会话重加密注入${relay.frameLength ? ` · ${relay.frameLength} B` : ""} · event ${relay.eventId || "-"}`
       : relay.confirmed
       ? `8092 原包已交给 8091，并由 8091 会话重加密发送${relay.frameLength ? ` · ${relay.frameLength} B` : ""} · event ${relay.eventId || "-"}`
+      : relay.failClosedHold
+      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudFollowupReason || "pending"}` : ""}`
       : `${cs2RelayLabel(relay)} · status ${relay.status}`;
     strip.appendChild(relayChip);
   }
@@ -20457,6 +20519,7 @@ function ensureCS2TersafeCompactStyles() {
     .cs2-summary-insights .cs2-summary-native{flex:0 1 auto;color:#86efac;border-color:#22c55e52;background:#22c55e16}
     .cs2-summary-insights .cs2-summary-relay{flex:0 1 auto;color:#fbbf24;border-color:#f59e0b52;background:#f59e0b16}
     .cs2-summary-insights .cs2-summary-relay-confirmed{color:#4ade80;border-color:#22c55e52;background:#22c55e16}
+    .cs2-summary-insights .cs2-summary-relay-held{color:#4ade80;border-color:#22c55e52;background:#22c55e16}
     .cs2-summary-insights .cs2-summary-device{flex:0 1 auto;max-width:17ch}
     .cs2-summary-insights .cs2-summary-files{flex:0 1 auto;max-width:min(100%,30ch)}
     .cs2-handshake-panel .cs2-handshake-node-meta{display:flex;flex-wrap:wrap;gap:5px 16px;padding:7px 10px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
