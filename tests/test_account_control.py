@@ -168,15 +168,19 @@ const nonGroup = accountControlChannelNode("Core", "gcloud", {
   vv_aux_probe_ready: false, vv_aux_probe_reason: "gcloud_vv_aux_probe_unavailable",
   request_replay: {ready: true, reason: "ready"},
 }, [], actions).children[1].children[0];
-const [firstStart, firstEnd, first8091] = firstGroup.children;
+const [firstStartField, firstEndField, first8091] = firstGroup.children;
+const [firstStartLabel, firstStart] = firstStartField.children;
+const [firstEndLabel, firstEnd] = firstEndField.children;
 const non8091 = nonGroup.children[2];
 if (first8091.textContent !== "vv aux 遍历" || first8091.disabled) process.exit(2);
 if (!first8091.title.includes("命中 005f 后自动停止")) process.exit(3);
 if (!non8091.disabled) process.exit(4);
 if (firstStart.value !== "0x0680" || firstEnd.value !== "0x0600") process.exit(5);
+if (firstStartLabel.textContent !== "起点" || firstEndLabel.textContent !== "终点") process.exit(6);
 process.stdout.write(JSON.stringify({
   first8091: first8091.title, non8091: non8091.title,
   start: firstStart.value, end: firstEnd.value,
+  startLabel: firstStartLabel.textContent, endLabel: firstEndLabel.textContent,
 }));
 '''
         result = subprocess.run(
@@ -193,6 +197,8 @@ process.stdout.write(JSON.stringify({
         self.assertIn("gcloud_vv_aux_probe_unavailable", rendered["non8091"])
         self.assertEqual(rendered["start"], "0x0680")
         self.assertEqual(rendered["end"], "0x0600")
+        self.assertEqual(rendered["startLabel"], "起点")
+        self.assertEqual(rendered["endLabel"], "终点")
 
     def test_vv_aux_probe_waits_for_long_running_status_and_shows_match(self) -> None:
         source = APP_JS.read_text()
