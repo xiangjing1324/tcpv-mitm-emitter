@@ -22696,8 +22696,8 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_server_key_invalid: "等待 GCloud 服务端密钥",
   unsupported_gcloud_replay_mode: "不支持的轻量内容替换方式",
   gcloud_constructor_busy: "GCloud 正在构造",
-  gcloud_core_8091_target_required: "仅支持 Core 8091 GCloud",
-  gcloud_vv_aux_probe_unavailable: "当前 Core 连接不支持 vv 大小探测",
+  gcloud_core_8091_target_required: "仅支持 8091 GCloud",
+  gcloud_vv_aux_probe_unavailable: "当前连接不支持 vv aux 遍历",
   vv_aux_probe_no_005f_match: "候选范围内没有匹配的 005f 下发",
   vv_aux_probe_matched_005f: "已命中匹配的 005f 下发",
   target_context_changed: "连接已经变化，请刷新",
@@ -23038,7 +23038,7 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       button.textContent = String(action?.label || key);
       const isVvAuxProbe = key === "probe_vv_aux";
       const actionReady = isVvAuxProbe
-        ? channel.ready === true && identity.toLowerCase() === "core"
+        ? channel.vv_aux_probe_ready === true
         : replay.ready === true
           && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
       const sequence = Number(replay.source_sequence);
@@ -23049,7 +23049,7 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
         ? ""
         : accountControlReason(
             isVvAuxProbe
-              ? (identity.toLowerCase() === "core" ? channel.reason : "gcloud_core_8091_target_required")
+              ? (channel.vv_aux_probe_reason || "gcloud_vv_aux_probe_unavailable")
               : replay.next_light_continuous === true
               ? "continuous_light_resource_replacement_active"
               : replay.next_light_armed === true
@@ -23178,10 +23178,13 @@ async function refreshAccountControlPanel({ quiet = false } = {}) {
   }
 }
 
-async function waitForAccountControlResult(channel, identity, requestId, maxAttempts = 48) {
+async function waitForAccountControlResult(
+  channel, identity, requestId, maxAttempts = 48, onProgress = null,
+) {
   const params = new URLSearchParams({ channel, identity, request_id: requestId });
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const result = await apiJson(`/api/control/v1/status?${params.toString()}`);
+    if (typeof onProgress === "function") onProgress(result);
     if (["delivered", "failed", "unknown"].includes(String(result?.status || ""))) return result;
     await new Promise(resolve => window.setTimeout(resolve, 250));
   }
@@ -23310,7 +23313,7 @@ async function submitAccountControl(identity, channel, profile, channelState, op
   const actionLabel = operation === "replace_next_light"
     ? "替换下个轻量上报"
     : operation === "probe_vv_aux"
-      ? "vv 大小探测"
+      ? "vv aux 遍历"
       : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
@@ -23325,11 +23328,21 @@ async function submitAccountControl(identity, channel, profile, channelState, op
     });
     const isVvAuxProbe = channel === "gcloud" && operation === "probe_vv_aux";
     if (String(result?.status || "") === "queued" && result?.request_id) {
+      const showProbeProgress = isVvAuxProbe ? progress => {
+        const index = Number(progress?.candidate_index || 0);
+        const total = Number(progress?.candidate_total || 0);
+        const aux = String(progress?.candidate_aux || "");
+        const count = index > 0 && total > 0 ? ` ${index}/${total}` : "";
+        setAccountControlMessage(
+          `${identity} · GCloud ${actionLabel}${count}${aux ? ` · aux=${aux}` : ""}`,
+        );
+      } : null;
       result = await waitForAccountControlResult(
         channel,
         identity,
         String(result.request_id),
-        isVvAuxProbe ? 300000 : 48,
+        isVvAuxProbe ? 1600 : 48,
+        showProbeProgress,
       );
     }
     const ok = result?.success === true && String(result?.status || "") === "delivered";
