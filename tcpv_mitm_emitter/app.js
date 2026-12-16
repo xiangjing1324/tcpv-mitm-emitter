@@ -2841,14 +2841,6 @@ async function importFlowFile(file) {
   return result;
 }
 
-async function saveCurrentFlow() {
-  const flowId = String(state.flowId || "").trim();
-  if (!flowId) return;
-  const result = await apiPost(`/flows/save?account=${encodeURIComponent(flowId)}`);
-  setStatus(`已保存 ${result.events || 0} 个包到服务器归档：${result.filename || result.path || "归档文件"}`);
-  return result;
-}
-
 async function exportCurrentFlow() {
   const flowId = String(state.flowId || "").trim();
   if (!flowId) return;
@@ -2869,7 +2861,7 @@ async function exportCurrentFlow() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  setStatus(`已导出到本机：${filename}`);
+  setStatus(`已保存到本机：${filename}；服务器未保留归档文件`);
   return {filename, bytes: blob.size};
 }
 
@@ -22743,7 +22735,9 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_constructor_busy: "GCloud 正在构造",
   gcloud_core_8091_target_required: "仅支持 8091 GCloud",
   gcloud_vv_aux_probe_unavailable: "当前连接不支持 vv aux 遍历",
+  gcloud_vv_aux_probe_not_running: "当前没有正在运行的遍历",
   gcloud_vv_aux_range_invalid: "aux 起点/终点无效，或候选超过 1024 个",
+  vv_aux_probe_cancelled: "遍历已停止",
   vv_aux_probe_no_005f_match: "候选范围内没有匹配的 005f 下发",
   vv_aux_probe_matched_005f: "已命中匹配的 005f 下发",
   target_context_changed: "连接已经变化，请刷新",
@@ -23084,10 +23078,13 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       button.className = "account-control-action";
       button.textContent = String(action?.label || key);
       const isVvAuxProbe = key === "probe_vv_aux";
-      const actionReady = isVvAuxProbe
-        ? channel.vv_aux_probe_ready === true
-        : replay.ready === true
-          && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
+      const isVvAuxCancel = key === "cancel_vv_aux_probe";
+      const actionReady = isVvAuxCancel
+        ? channel.vv_aux_probe_cancel_ready === true
+        : isVvAuxProbe
+          ? channel.vv_aux_probe_ready === true
+          : replay.ready === true
+            && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
       const sequence = Number(replay.source_sequence);
       const sequenceText = Number.isInteger(sequence)
         ? `0x${sequence.toString(16).padStart(8, "0")}`
@@ -23095,9 +23092,11 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
       const blockedReason = actionReady
         ? ""
         : accountControlReason(
-            isVvAuxProbe
-              ? (channel.vv_aux_probe_reason || "gcloud_vv_aux_probe_unavailable")
-              : replay.next_light_continuous === true
+            isVvAuxCancel
+              ? "gcloud_vv_aux_probe_not_running"
+              : isVvAuxProbe
+                ? (channel.vv_aux_probe_reason || "gcloud_vv_aux_probe_unavailable")
+                : replay.next_light_continuous === true
               ? "continuous_light_resource_replacement_active"
               : replay.next_light_armed === true
               ? "next_light_replacement_armed"
@@ -23105,8 +23104,12 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
           );
       button.title = [
         String(action?.description || ""),
-        isVvAuxProbe ? "固定当前 vv CRC/长度 · 范围可输入（默认 0x0680→0x0600） · 每 2 秒一次 · 命中 005f 后立即停止 · 探测流保留到手动清理重启" : `最近请求序号=${sequenceText}`,
-        !isVvAuxProbe && Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
+        isVvAuxProbe
+          ? "固定当前 vv CRC/长度 · 起点和终点均为十六进制（0x 可省略） · 默认 0x0680→0x0600 · 每 2 秒一次 · 命中 005f 后立即停止 · 探测流保留到手动清理重启"
+          : isVvAuxCancel
+            ? "只停止当前遍历，不重启连接，不清理记录"
+            : `最近请求序号=${sequenceText}`,
+        !isVvAuxProbe && !isVvAuxCancel && Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
         replay.next_light_continuous === true
           ? `资源持续替换=${String(replay.active_profile || "已开启")}`
           : replay.next_light_armed === true
@@ -23115,8 +23118,11 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
         blockedReason,
       ].filter(Boolean).join(" · ");
       const busyKey = `${identity}|${channelKey}`;
+      const cancelBusyKey = `${busyKey}|cancel`;
       const busy = state.accountControl.busy.has(busyKey);
-      button.disabled = !actionReady || busy;
+      button.disabled = !actionReady || (isVvAuxCancel
+        ? state.accountControl.busy.has(cancelBusyKey)
+        : busy);
       if (isVvAuxProbe) {
         const rangeStore = state.accountControl.vvAuxRanges
           || (state.accountControl.vvAuxRanges = new Map());
@@ -23140,9 +23146,10 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
         const configureInput = (input, label, value) => {
           input.type = "text";
           input.inputMode = "text";
-          input.pattern = "(?:0[xX][0-9a-fA-F]{1,8}|[0-9]{1,10})";
+          input.pattern = "(?:0[xX])?[0-9a-fA-F]{1,8}";
           input.setAttribute("aria-label", label);
-          input.title = `${label}：十六进制请带 0x`;
+          input.title = `${label}：十六进制，0x 可省略`;
+          input.placeholder = "例如 0680";
           input.value = value;
           input.disabled = busy;
         };
@@ -23285,7 +23292,7 @@ async function waitForAccountControlResult(
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const result = await apiJson(`/api/control/v1/status?${params.toString()}`);
     if (typeof onProgress === "function") onProgress(result);
-    if (["delivered", "failed", "unknown"].includes(String(result?.status || ""))) return result;
+    if (["delivered", "cancelled", "failed", "unknown"].includes(String(result?.status || ""))) return result;
     await new Promise(resolve => window.setTimeout(resolve, 250));
   }
   throw new Error("等待执行结果超时");
@@ -23408,7 +23415,10 @@ async function revealGcloudManualConstructorReceipt(flowId, requestId) {
 async function submitAccountControl(
   identity, channel, profile, channelState, operation = "", operationOptions = {},
 ) {
-  const busyKey = `${identity}|${channel}`;
+  const isVvAuxCancel = channel === "gcloud" && operation === "cancel_vv_aux_probe";
+  const busyKey = isVvAuxCancel
+    ? `${identity}|${channel}|cancel`
+    : `${identity}|${channel}`;
   if (state.accountControl.busy.has(busyKey)) return;
   state.accountControl.busy.add(busyKey);
   renderAccountControlPanel(state.accountControl.snapshot || {});
@@ -23416,7 +23426,9 @@ async function submitAccountControl(
     ? "替换下个轻量上报"
     : operation === "probe_vv_aux"
       ? "vv aux 遍历"
-      : profile;
+      : operation === "cancel_vv_aux_probe"
+        ? "停止遍历"
+        : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
     let result = await apiPostJson("/api/control/v1/commands", {
@@ -23449,7 +23461,9 @@ async function submitAccountControl(
         showProbeProgress,
       );
     }
-    const ok = result?.success === true && String(result?.status || "") === "delivered";
+    const resultStatus = String(result?.status || "");
+    const ok = (result?.success === true && resultStatus === "delivered")
+      || (resultStatus === "cancelled" && String(result?.reason || "") === "vv_aux_probe_cancelled");
     const metadataReceipt = ok ? [
       result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
@@ -23475,7 +23489,7 @@ async function submitAccountControl(
           : `${identity} · GCloud ${actionLabel}：仍在等待对应轻量上报`,
         "success",
       );
-    } else if (ok && channel === "gcloud" && result?.request_id) {
+    } else if (ok && resultStatus === "delivered" && channel === "gcloud" && result?.request_id) {
       const revealed = await revealGcloudManualConstructorReceipt(
         String(channelState?.flow_id || ""),
         String(result.request_id),
@@ -23527,12 +23541,15 @@ async function tick() {
 }
 
 if (el.saveFlow) {
-  el.saveFlow.textContent = "保存归档";
-  el.saveFlow.title = "把当前 flow 保存到服务器归档目录；需要下载到本机请使用“导出”";
+  el.saveFlow.textContent = "保存到本机";
+  el.saveFlow.title = "把当前选中的 flow 下载到本机；服务器不保留归档文件";
 }
-if (el.importFlow) el.importFlow.title = "从本机选择文件并导入为一条临时 flow";
+if (el.importFlow) el.importFlow.title = "从本机选择文件并临时导入 TCPView；可用“删除记录”清理";
 if (el.reload) el.reload.title = "重新读取服务器上的连接和包记录";
-if (el.exportFlow) el.exportFlow.title = "把当前 flow 下载到本机";
+if (el.exportFlow) {
+  el.exportFlow.hidden = true;
+  el.exportFlow.setAttribute("aria-hidden", "true");
+}
 
 el.reload.addEventListener("click", async () => {
   try {
@@ -23577,9 +23594,9 @@ if (el.saveFlow) {
     try {
       await runFlowToolbarAction(
         el.saveFlow,
-        "保存中…",
-        (result) => `已保存 ${result?.events || 0} 包`,
-        saveCurrentFlow,
+        "下载中…",
+        "已保存到本机",
+        exportCurrentFlow,
       );
     } catch (e) {
       setStatus(`保存失败：${e.message}`);

@@ -15,8 +15,13 @@ from typing import Any
 import redis
 
 from .analyzer import TersafeAnalyzer
-from .archive import export_event_from_api, make_archive_path, parse_import_bytes, write_flow_archive
-from .config import archive_dir, env_int, overflow_dir, runtime_config
+from .archive import (
+    build_flow_archive_bytes,
+    export_event_from_api,
+    make_archive_name,
+    parse_import_bytes,
+)
+from .config import env_int, overflow_dir, runtime_config
 from .store import TcpvEventStore
 from .semantic import analysis_from_event, analysis_needs_upgrade, analyze_payload, correlate_events
 
@@ -539,7 +544,7 @@ class TcpvRuntime:
                 event["raw_pay"] = ""
         return events, next_cursor, has_more, scanned
 
-    def export_flow(self, account: str) -> tuple[Path, dict[str, Any]]:
+    def export_flow_bytes(self, account: str) -> tuple[bytes, dict[str, Any]]:
         account = str(account or "").strip()
         if not account:
             raise ValueError("account is required")
@@ -557,9 +562,15 @@ class TcpvRuntime:
         events = [export_event_from_api(event) for event in api_events]
         if not events:
             raise KeyError("flow has no events")
-        path = make_archive_path(flow)
-        write_flow_archive(path, flow, events)
-        return path, {"account": account, "events": len(events), "path": str(path)}
+        filename = make_archive_name(flow)
+        payload = build_flow_archive_bytes(flow, events)
+        return payload, {
+            "account": account,
+            "events": len(events),
+            "filename": filename,
+            "bytes": len(payload),
+            "server_persisted": False,
+        }
 
     def get_deep_report(self, account: str) -> tuple[dict[str, Any], str]:
         from .shape_summary import render_markdown, summarize_events
@@ -584,12 +595,6 @@ class TcpvRuntime:
         summary = summarize_events(flow, events, source="display", input_name=f"live:{account}")
         return summary, render_markdown(summary, top=40)
 
-    def save_flow(self, account: str) -> dict[str, Any]:
-        path, info = self.export_flow(account)
-        info["saved"] = True
-        info["filename"] = path.name
-        return info
-
     def import_flow_bytes(self, data: bytes, filename: str) -> dict[str, Any]:
         store = self.store
         if store is None:
@@ -599,29 +604,6 @@ class TcpvRuntime:
         result["source_file"] = filename
         result["account"] = flow_meta.get("account")
         return result
-
-    def list_archives(self) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        for path in sorted(archive_dir().glob(f"*{'.tcpvflow.jsonl.gz'}"), key=lambda p: p.stat().st_mtime, reverse=True):
-            stat = path.stat()
-            items.append(
-                {
-                    "name": path.name,
-                    "path": str(path),
-                    "size": stat.st_size,
-                    "mtime": int(stat.st_mtime * 1000),
-                }
-            )
-        return items
-
-    def replay_archive(self, name: str) -> dict[str, Any]:
-        safe_name = Path(str(name or "")).name
-        if not safe_name:
-            raise ValueError("archive name is required")
-        path = archive_dir() / safe_name
-        if not path.exists() or not path.is_file():
-            raise FileNotFoundError(safe_name)
-        return self.import_flow_bytes(path.read_bytes(), path.name)
 
     def get_event(self, account: str, event_id: str) -> dict[str, Any] | None:
         store = self.store

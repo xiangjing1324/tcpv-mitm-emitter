@@ -204,11 +204,60 @@ process.stdout.write(JSON.stringify({
         source = APP_JS.read_text()
         self.assertIn("channel, identity, requestId, maxAttempts = 48, onProgress = null", source)
         self.assertIn("isVvAuxProbe ? 1600 : 48", source)
+        self.assertIn('["delivered", "cancelled", "failed", "unknown"]', source)
         self.assertIn("progress?.candidate_index", source)
         self.assertIn("progress?.candidate_aux", source)
         self.assertIn('result?.matched_aux ? `aux=${String(result.matched_aux)}`', source)
         self.assertIn("result?.observed_archive_length", source)
         self.assertIn('operation === "probe_vv_aux"', source)
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
+    def test_vv_aux_inputs_default_to_hex_and_cancel_stays_clickable_while_probe_runs(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        script = r'''
+const document = {createElement(tag) { return {
+  tag, children: [], append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); }, addEventListener() {},
+  setAttribute() {}, checkValidity() { return true; },
+}; }};
+const state = {accountControl: {
+  busy: new Set(["Core|gcloud"]), vvAuxRanges: new Map(),
+}};
+const accountControlReason = reason => String(reason);
+const submitAccountControl = () => {};
+'''+source[start:end]+r'''
+const actions = [
+  {key: "probe_vv_aux", label: "vv aux 遍历", default_start_aux: "0x0680", default_end_aux: "0x0600"},
+  {key: "cancel_vv_aux_probe", label: "停止遍历", description: "不重启，不清记录"},
+];
+const rendered = accountControlChannelNode("Core", "gcloud", {
+  ready: false, online: true, reason: "gcloud_constructor_busy", profile_states: {},
+  vv_aux_probe_ready: false, vv_aux_probe_reason: "gcloud_vv_aux_probe_unavailable",
+  vv_aux_probe_running: true, vv_aux_probe_cancel_ready: true,
+  request_replay: {ready: false, reason: "gcloud_constructor_busy"},
+}, [], actions).children[1].children;
+const probeGroup = rendered[0];
+const probeButton = probeGroup.children[2];
+const startInput = probeGroup.children[0].children[1];
+const cancelButton = rendered[1];
+if (!probeButton.disabled) process.exit(2);
+if (cancelButton.disabled || cancelButton.textContent !== "停止遍历") process.exit(3);
+if (startInput.pattern !== "(?:0[xX])?[0-9a-fA-F]{1,8}") process.exit(4);
+if (!startInput.title.includes("0x 可省略")) process.exit(5);
+process.stdout.write(JSON.stringify({pattern: startInput.pattern, title: startInput.title, cancel: cancelButton.title}));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        rendered = json.loads(result.stdout)
+        self.assertEqual(rendered["pattern"], "(?:0[xX])?[0-9a-fA-F]{1,8}")
+        self.assertIn("0x 可省略", rendered["title"])
+        self.assertIn("不重启连接，不清理记录", rendered["cancel"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
     def test_live_metadata_changes_the_actual_button_tooltip(self) -> None:
@@ -323,6 +372,42 @@ process.stdout.write(JSON.stringify({first: first.title, second: second.title}))
         )
         self.assertEqual(status.status_code, 200)
         self.assertEqual(status.json()["status"], "delivered")
+
+    def test_flow_export_is_non_persistent_and_server_archive_routes_are_retired(self) -> None:
+        runtime = _ControlRuntime()
+        runtime.export_flow_bytes = mock.Mock(
+            return_value=(
+                b"download-only",
+                {
+                    "filename": "flow-1.tcpvflow.jsonl.gz",
+                    "server_persisted": False,
+                },
+            )
+        )
+        with mock.patch.dict(os.environ, {"TCPV_AUTH_PASSWORD": "secret"}, clear=True):
+            client = TestClient(create_app(runtime))
+        client.post(
+            "/login",
+            content="password=secret&next=%2F",
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+
+        exported = client.get("/flows/export", params={"account": "flow-1"})
+        self.assertEqual(exported.status_code, 200)
+        self.assertEqual(exported.content, b"download-only")
+        self.assertEqual(exported.headers["x-tcpv-server-persisted"], "0")
+        self.assertIn("flow-1.tcpvflow.jsonl.gz", exported.headers["content-disposition"])
+        runtime.export_flow_bytes.assert_called_once_with("flow-1")
+
+        self.assertEqual(
+            client.post("/flows/save", params={"account": "flow-1"}).status_code,
+            410,
+        )
+        self.assertEqual(client.get("/archives").status_code, 410)
+        self.assertEqual(
+            client.post("/archives/replay", params={"name": "old.tcpvflow.jsonl.gz"}).status_code,
+            410,
+        )
 
     def test_no_provider_means_no_button_config_and_control_api_is_absent(self) -> None:
         runtime = _ControlRuntime(provider=False)

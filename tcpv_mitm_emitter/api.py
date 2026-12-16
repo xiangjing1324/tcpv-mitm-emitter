@@ -13,7 +13,7 @@ import time
 from urllib.parse import parse_qs, quote, unquote
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from .agent_api import (
     AGENT_API_PREFIX,
@@ -599,42 +599,46 @@ def create_app(runtime) -> FastAPI:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
 
     @app.get("/flows/export")
-    def export_flow(account: str = Query(..., min_length=1)) -> FileResponse:
+    def export_flow(account: str = Query(..., min_length=1)) -> Response:
         try:
-            path, _info = runtime.export_flow(account)
+            payload, info = runtime.export_flow_bytes(account)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=str(exc)) from exc
-        return FileResponse(
-            path=str(path),
-            filename=path.name,
+        filename = str(info.get("filename") or "flow.tcpvflow.jsonl.gz")
+        ascii_filename = "".join(
+            char if char.isalnum() or char in "._-" else "_" for char in filename
+        ) or "flow.tcpvflow.jsonl.gz"
+        return Response(
+            content=payload,
             media_type="application/gzip",
+            headers={
+                "Content-Disposition": (
+                    f'attachment; filename="{ascii_filename}"; '
+                    f"filename*=UTF-8''{quote(filename, safe='')}"
+                ),
+                "Cache-Control": "no-store",
+                "X-TCPV-Server-Persisted": "0",
+            },
         )
 
     @app.post("/flows/save")
     def save_flow(account: str = Query(..., min_length=1)) -> dict:
-        try:
-            return runtime.save_flow(account)
-        except KeyError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        del account
+        raise HTTPException(
+            status_code=410,
+            detail="server-side flow archives are disabled; use /flows/export for a non-persistent download",
+        )
 
     @app.get("/archives")
     def archives() -> list[dict]:
-        return runtime.list_archives()
+        raise HTTPException(status_code=410, detail="server-side flow archives are disabled")
 
     @app.post("/archives/replay")
     def replay_archive(name: str = Query(..., min_length=1)) -> dict:
-        try:
-            return runtime.replay_archive(name)
-        except FileNotFoundError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        except Exception as exc:
-            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        del name
+        raise HTTPException(status_code=410, detail="server-side flow archives are disabled")
 
     @app.get("/app.js")
     def app_js() -> PlainTextResponse:

@@ -10,7 +10,12 @@ from pathlib import Path
 from unittest import mock
 
 from tcpv_mitm_emitter.analyzer import TersafeAnalyzer
-from tcpv_mitm_emitter.archive import parse_txt_capture, read_flow_archive_bytes, write_flow_archive
+from tcpv_mitm_emitter.archive import (
+    build_flow_archive_bytes,
+    parse_txt_capture,
+    read_flow_archive_bytes,
+    write_flow_archive,
+)
 from tcpv_mitm_emitter.config import runtime_config
 from tcpv_mitm_emitter.runtime import TcpvRuntime, _cleanup_previous_on_start_enabled
 from tcpv_mitm_emitter.store import TcpvEventStore
@@ -1178,6 +1183,19 @@ class ArchiveAndStoreTests(unittest.TestCase):
             write_flow_archive(path, flow, events)
             loaded_flow, loaded_events = read_flow_archive_bytes(path.read_bytes(), path.name)
         self.assertEqual(loaded_flow["account"], flow["account"])
+        self.assertEqual(loaded_events[0]["display"], "0102")
+
+    def test_in_memory_archive_build_does_not_create_server_file(self):
+        flow = {"account": "private-flow", "first_ts": 1, "last_ts": 2}
+        events = [{"ts": 1, "dir": 0, "seq": 1, "raw": "0102", "full": "0102", "display": "0102"}]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            payload = build_flow_archive_bytes(flow, events)
+            self.assertEqual(list(root.iterdir()), [])
+        loaded_flow, loaded_events = read_flow_archive_bytes(
+            payload, "private-flow.tcpvflow.jsonl.gz"
+        )
+        self.assertEqual(loaded_flow["account"], "private-flow")
         self.assertEqual(loaded_events[0]["display"], "0102")
 
     def test_store_stream_maxlen_zero_does_not_trim(self):

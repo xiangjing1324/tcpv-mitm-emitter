@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import gzip
+import io
 import json
 import re
 import time
@@ -31,26 +32,36 @@ def safe_slug(value: str, default: str = "flow") -> str:
     return out[:120] or default
 
 
-def make_archive_path(flow_meta: dict[str, Any], *, base_dir: Path | None = None) -> Path:
-    base = base_dir or archive_dir()
+def make_archive_name(flow_meta: dict[str, Any]) -> str:
     account = safe_slug(str(flow_meta.get("account") or "flow"))
     stamp = datetime.now().strftime("%Y%m%d%H%M%S")
-    return base / f"{stamp}_{account}{ARCHIVE_SUFFIX}"
+    return f"{stamp}_{account}{ARCHIVE_SUFFIX}"
 
 
-def write_flow_archive(path: Path, flow_meta: dict[str, Any], events: list[dict[str, Any]]) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
+def make_archive_path(flow_meta: dict[str, Any], *, base_dir: Path | None = None) -> Path:
+    base = base_dir or archive_dir()
+    return base / make_archive_name(flow_meta)
+
+
+def build_flow_archive_bytes(flow_meta: dict[str, Any], events: list[dict[str, Any]]) -> bytes:
     header = {
         "type": "flow",
         "version": ARCHIVE_VERSION,
         "created_at": int(time.time() * 1000),
         "flow": flow_meta,
     }
-    with gzip.open(path, "wt", encoding="utf-8") as fh:
+    buffer = io.BytesIO()
+    with gzip.open(buffer, "wt", encoding="utf-8") as fh:
         fh.write(json.dumps(header, ensure_ascii=False, separators=(",", ":")) + "\n")
         for event in events:
             row = {"type": "event", "version": ARCHIVE_VERSION, **event}
             fh.write(json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n")
+    return buffer.getvalue()
+
+
+def write_flow_archive(path: Path, flow_meta: dict[str, Any], events: list[dict[str, Any]]) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(build_flow_archive_bytes(flow_meta, events))
     return path
 
 
