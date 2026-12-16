@@ -178,6 +178,8 @@ process.stdout.write(JSON.stringify({first8091: first8091.title, non8091: non809
         )
         rendered = json.loads(result.stdout)
         self.assertIn("命中 005f 后自动停止", rendered["first8091"])
+        self.assertIn("0x0680–0x0700", rendered["first8091"])
+        self.assertIn("每 2 秒一次", rendered["first8091"])
         self.assertIn("gcloud_vv_aux_probe_unavailable", rendered["non8091"])
 
     def test_vv_aux_probe_waits_for_long_running_status_and_shows_match(self) -> None:

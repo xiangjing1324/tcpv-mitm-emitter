@@ -23058,7 +23058,7 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
           );
       button.title = [
         String(action?.description || ""),
-        isVvAuxProbe ? "固定当前 vv CRC/长度，命中 005f 后自动停止" : `最近请求序号=${sequenceText}`,
+        isVvAuxProbe ? "固定当前 vv CRC/长度 · 0x0680–0x0700 · 每 2 秒一次 · 命中 005f 后立即停止" : `最近请求序号=${sequenceText}`,
         !isVvAuxProbe && Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
         replay.next_light_continuous === true
           ? `资源持续替换=${String(replay.active_profile || "已开启")}`
