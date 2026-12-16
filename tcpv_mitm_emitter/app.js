@@ -2373,15 +2373,56 @@ function setupWheelRouting() {
   window.addEventListener("mousewheel", onAnyWheel, { passive: false, capture: true });
 }
 
+function flowToolbarActionPending(button) {
+  return String(button?.dataset?.flowActionPending || "") === "1";
+}
+
+function flowToolbarButtonNeedsSelection(button) {
+  return button === el.saveFlow || button === el.exportFlow || button === el.deleteFlow;
+}
+
 function updateActionButtons() {
   if (el.deleteFlow) {
-    el.deleteFlow.disabled = !state.flowId;
+    el.deleteFlow.disabled = !state.flowId || flowToolbarActionPending(el.deleteFlow);
   }
   if (el.saveFlow) {
-    el.saveFlow.disabled = !state.flowId;
+    el.saveFlow.disabled = !state.flowId || flowToolbarActionPending(el.saveFlow);
   }
   if (el.exportFlow) {
-    el.exportFlow.disabled = !state.flowId;
+    el.exportFlow.disabled = !state.flowId || flowToolbarActionPending(el.exportFlow);
+  }
+}
+
+async function runFlowToolbarAction(button, pendingText, successText, action) {
+  if (!button || flowToolbarActionPending(button)) return null;
+  const idleText = String(button.dataset.flowActionIdleText || button.textContent || "");
+  const idleTitle = String(button.dataset.flowActionIdleTitle || button.title || "");
+  button.dataset.flowActionIdleText = idleText;
+  button.dataset.flowActionIdleTitle = idleTitle;
+  button.dataset.flowActionPending = "1";
+  const token = `${Date.now()}-${Math.random()}`;
+  button.dataset.flowActionToken = token;
+  button.disabled = true;
+  button.textContent = pendingText;
+  try {
+    const result = await action();
+    button.textContent = typeof successText === "function"
+      ? String(successText(result) || "完成")
+      : String(successText || "完成");
+    return result;
+  } catch (error) {
+    button.textContent = "失败";
+    button.title = String(error?.message || error || "操作失败");
+    throw error;
+  } finally {
+    setTimeout(() => {
+      if (button.dataset.flowActionToken !== token) return;
+      button.dataset.flowActionPending = "0";
+      button.textContent = idleText;
+      button.title = idleTitle;
+      button.disabled = flowToolbarButtonNeedsSelection(button) && !state.flowId;
+      updateActionButtons();
+    }, 1800);
   }
 }
 
@@ -2796,14 +2837,16 @@ async function importFlowFile(file) {
   if (account) {
     await selectFlow(account);
   }
-  setStatus(`imported ${result.events || 0} packets from ${file.name || "file"}`);
+  setStatus(`已导入 ${result.events || 0} 个包：${file.name || "文件"}`);
+  return result;
 }
 
 async function saveCurrentFlow() {
   const flowId = String(state.flowId || "").trim();
   if (!flowId) return;
   const result = await apiPost(`/flows/save?account=${encodeURIComponent(flowId)}`);
-  setStatus(`saved ${result.events || 0} packets -> ${result.filename || result.path || "archive"}`);
+  setStatus(`已保存 ${result.events || 0} 个包到服务器归档：${result.filename || result.path || "归档文件"}`);
+  return result;
 }
 
 async function exportCurrentFlow() {
@@ -2826,7 +2869,8 @@ async function exportCurrentFlow() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  setStatus(`exported ${filename}`);
+  setStatus(`已导出到本机：${filename}`);
+  return {filename, bytes: blob.size};
 }
 
 function b64ToBytes(base64Text) {
@@ -23482,17 +23526,28 @@ async function tick() {
   }
 }
 
+if (el.saveFlow) {
+  el.saveFlow.textContent = "保存归档";
+  el.saveFlow.title = "把当前 flow 保存到服务器归档目录；需要下载到本机请使用“导出”";
+}
+if (el.importFlow) el.importFlow.title = "从本机选择文件并导入为一条临时 flow";
+if (el.reload) el.reload.title = "重新读取服务器上的连接和包记录";
+if (el.exportFlow) el.exportFlow.title = "把当前 flow 下载到本机";
+
 el.reload.addEventListener("click", async () => {
   try {
-    await loadFlows(true);
-    if (state.flowId) {
-      await selectFlow(state.flowId);
-    } else {
-      state.events = [];
-      renderEvents();
-    }
+    await runFlowToolbarAction(el.reload, "刷新中…", "已刷新", async () => {
+      await loadFlows(true);
+      if (state.flowId) {
+        await selectFlow(state.flowId);
+      } else {
+        state.events = [];
+        renderEvents();
+      }
+      return {ok: true};
+    });
   } catch (e) {
-    setStatus(`reload error: ${e.message}`);
+    setStatus(`刷新失败：${e.message}`);
   }
 });
 
@@ -23505,9 +23560,14 @@ if (el.importFlow && el.importFile) {
     el.importFile.value = "";
     if (!file) return;
     try {
-      await importFlowFile(file);
+      await runFlowToolbarAction(
+        el.importFlow,
+        "导入中…",
+        (result) => `已导入 ${result?.events || 0} 包`,
+        () => importFlowFile(file),
+      );
     } catch (e) {
-      setStatus(`import error: ${e.message}`);
+      setStatus(`导入失败：${e.message}`);
     }
   });
 }
@@ -23515,9 +23575,14 @@ if (el.importFlow && el.importFile) {
 if (el.saveFlow) {
   el.saveFlow.addEventListener("click", async () => {
     try {
-      await saveCurrentFlow();
+      await runFlowToolbarAction(
+        el.saveFlow,
+        "保存中…",
+        (result) => `已保存 ${result?.events || 0} 包`,
+        saveCurrentFlow,
+      );
     } catch (e) {
-      setStatus(`save error: ${e.message}`);
+      setStatus(`保存失败：${e.message}`);
     }
   });
 }
@@ -23525,9 +23590,14 @@ if (el.saveFlow) {
 if (el.exportFlow) {
   el.exportFlow.addEventListener("click", async () => {
     try {
-      await exportCurrentFlow();
+      await runFlowToolbarAction(
+        el.exportFlow,
+        "导出中…",
+        "已导出",
+        exportCurrentFlow,
+      );
     } catch (e) {
-      setStatus(`export error: ${e.message}`);
+      setStatus(`导出失败：${e.message}`);
     }
   });
 }
@@ -23535,9 +23605,14 @@ if (el.exportFlow) {
 if (el.deleteFlow) {
   el.deleteFlow.addEventListener("click", async () => {
     try {
-      await clearCurrentFlow();
+      await runFlowToolbarAction(
+        el.deleteFlow,
+        "删除中…",
+        "已删除",
+        clearCurrentFlow,
+      );
     } catch (e) {
-      setStatus(`delete flow error: ${e.message}`);
+      setStatus(`删除失败：${e.message}`);
     }
   });
 }
