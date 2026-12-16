@@ -9368,7 +9368,7 @@ function gcloudManualConstructorEvidence(ev, summaryText = "") {
   const direction = normalizeGcloudDirection(ev, transport);
   if (
     role !== "manual_injection"
-    || reportCode !== "0x010a0057"
+    || !new Set(["0x010a0057", "0x010a0035"]).has(reportCode)
     || direction !== "inbound"
     || !["1", "true", "yes"].includes(verified)
   ) return null;
@@ -22733,6 +22733,10 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_server_key_invalid: "等待 GCloud 服务端密钥",
   unsupported_gcloud_replay_mode: "不支持的轻量内容替换方式",
   gcloud_constructor_busy: "GCloud 正在构造",
+  unsupported_gcloud_descriptor_profile: "该资源不支持 GCloud 0035 实验",
+  unsupported_gcloud_report: "不支持的 GCloud 内层报告",
+  gcloud_descriptor_0035_override_invalid: "GCloud 0035 不接受长度或 aux 覆盖",
+  gcloud_descriptor_0035_roundtrip_failed: "GCloud 0035 本地回解校验失败",
   gcloud_core_8091_target_required: "仅支持 8091 GCloud",
   gcloud_vv_aux_probe_unavailable: "当前连接不支持 vv aux 遍历",
   gcloud_vv_aux_probe_not_running: "当前没有正在运行的遍历",
@@ -22819,6 +22823,7 @@ function installAccountControlPanel() {
     .account-control-channel{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;padding:10px 11px}.account-control-channel+.account-control-channel{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
     .account-control-channel-state{display:grid;align-content:start;gap:4px}.account-control-channel-title{display:flex;align-items:center;gap:6px;font-weight:800}.account-control-dot{width:8px;height:8px;border-radius:50%;background:#64748b}.account-control-dot.online{background:#22c55e}.account-control-reason{color:var(--muted);font-size:11px;line-height:1.35}
     .account-control-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:start}.account-control-action{min-width:68px}.account-control-action:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--chip-bg) 76%,var(--accent))}.account-control-action:disabled{opacity:.42;cursor:not-allowed}
+    .account-control-action-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;padding-top:7px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}.account-control-action-group-label{min-width:100%;color:var(--muted);font-size:10px;font-weight:700}
     .account-control-range-action{display:flex;flex-wrap:wrap;gap:6px;align-items:end}.account-control-range-field{display:grid;gap:2px;color:var(--muted);font-size:10px;line-height:1}.account-control-range-field input{width:88px;height:28px;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-size:12px;font-variant-numeric:tabular-nums}.account-control-range-field input:invalid{border-color:#f87171}
     .account-control-resize{position:absolute;z-index:4;touch-action:none}.account-control-resize.n,.account-control-resize.s{left:12px;right:12px;height:8px;cursor:ns-resize}.account-control-resize.n{top:-3px}.account-control-resize.s{bottom:-3px}.account-control-resize.e,.account-control-resize.w{top:12px;bottom:12px;width:8px;cursor:ew-resize}.account-control-resize.e{right:-3px}.account-control-resize.w{left:-3px}.account-control-resize.ne,.account-control-resize.se,.account-control-resize.sw,.account-control-resize.nw{width:16px;height:16px}.account-control-resize.ne{right:-3px;top:-3px;cursor:nesw-resize}.account-control-resize.se{right:-3px;bottom:-3px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 44%,color-mix(in srgb,var(--muted) 75%,transparent) 45% 52%,transparent 53% 62%,color-mix(in srgb,var(--muted) 75%,transparent) 63% 70%,transparent 71%)}.account-control-resize.sw{left:-3px;bottom:-3px;cursor:nesw-resize}.account-control-resize.nw{left:-3px;top:-3px;cursor:nwse-resize}
     .account-control-dialog.minimized{width:min(340px,calc(100vw - 16px))!important;height:auto!important;min-width:0;min-height:0}.account-control-dialog.minimized .account-control-message,.account-control-dialog.minimized .account-control-body,.account-control-dialog.minimized .account-control-resize{display:none}.account-control-dialog.minimized .account-control-shell{height:auto}.account-control-dialog.minimized .account-control-head{border-bottom:0}
@@ -22994,7 +22999,9 @@ function setAccountControlMessage(text, kind = "") {
   node.dataset.kind = String(kind || "");
 }
 
-function accountControlChannelNode(identity, channelKey, channelState, profiles, replayActions = []) {
+function accountControlChannelNode(
+  identity, channelKey, channelState, profiles, replayActions = [], descriptorActions = [],
+) {
   const channel = channelState && typeof channelState === "object" ? channelState : {};
   const ready = channel.ready === true;
   const online = channel.online === true;
@@ -23067,6 +23074,55 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
     actions.appendChild(button);
   }
   if (channelKey === "gcloud") {
+    const descriptorStates = channel.descriptor_0035_profile_states
+      && typeof channel.descriptor_0035_profile_states === "object"
+      ? channel.descriptor_0035_profile_states
+      : {};
+    const availableDescriptorActions = Array.isArray(descriptorActions)
+      ? descriptorActions
+      : [];
+    if (availableDescriptorActions.length) {
+      const descriptorGroup = document.createElement("div");
+      descriptorGroup.className = "account-control-action-group";
+      const descriptorLabel = document.createElement("span");
+      descriptorLabel.className = "account-control-action-group-label";
+      descriptorLabel.textContent = "0035（不使用 aux）";
+      descriptorGroup.appendChild(descriptorLabel);
+      for (const action of availableDescriptorActions) {
+        const key = String(action?.key || "");
+        if (!key) continue;
+        const operation = String(action?.operation || "construct_0035");
+        const descriptorState = descriptorStates?.[key] || {};
+        const actionReady = descriptorState?.ready === true;
+        const blockedReason = actionReady
+          ? ""
+          : accountControlReason(descriptorState?.reason || "account_context_missing");
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "account-control-action";
+        button.textContent = key;
+        button.title = [
+          String(action?.description || ""),
+          `${String(action?.resource_name || key)} · ${String(action?.report_code || "0x010a0035")}`,
+          descriptorState?.archive_crc32
+            ? `CRC=${String(descriptorState.archive_crc32)} (${String(descriptorState.crc_source || "current")})`
+            : "",
+          "AccountID 只取当前 GCloud 登录上下文",
+          blockedReason,
+        ].filter(Boolean).join(" · ");
+        button.disabled = !actionReady
+          || state.accountControl.busy.has(`${identity}|${channelKey}`);
+        button.addEventListener("click", () => submitAccountControl(
+          identity,
+          channelKey,
+          key,
+          channel,
+          operation,
+        ));
+        descriptorGroup.appendChild(button);
+      }
+      actions.appendChild(descriptorGroup);
+    }
     const replay = channel.request_replay && typeof channel.request_replay === "object"
       ? channel.request_replay
       : {};
@@ -23266,6 +23322,7 @@ function renderAccountControlPanel(snapshot) {
       account.gcloud,
       channels?.gcloud?.profiles,
       channels?.gcloud?.request_replay_actions,
+      channels?.gcloud?.descriptor_0035_actions,
     ));
   }
   list.appendChild(card);
@@ -23370,18 +23427,19 @@ async function revealGcloudRequestReplayReceipt(flowId, requestId) {
   return false;
 }
 
-function findGcloudManualConstructorReceipt(requestId) {
+function findGcloudManualConstructorReceipt(requestId, reportCode = "0x010a0057") {
   const receipt = String(requestId || "").trim().slice(0, 12);
   if (!receipt) return null;
   const marker = `constructor_request=${receipt}`;
+  const report = String(reportCode || "0x010a0057").trim().toLowerCase();
   for (let index = state.events.length - 1; index >= 0; index -= 1) {
     const event = state.events[index];
-    const summary = String(event?.summary || "");
+    const summary = String(event?.summary || "").toLowerCase();
     if (
       summary.includes("constructor_role=manual_injection")
-      && summary.includes("constructor_report=0x010a0057")
+      && summary.includes(`constructor_report=${report}`)
       && summary.includes("backend_roundtrip_verified=1")
-      && summary.includes(marker)
+      && summary.includes(marker.toLowerCase())
       && Number(event?.dir) === 1
     ) {
       return event;
@@ -23390,7 +23448,9 @@ function findGcloudManualConstructorReceipt(requestId) {
   return null;
 }
 
-async function revealGcloudManualConstructorReceipt(flowId, requestId) {
+async function revealGcloudManualConstructorReceipt(
+  flowId, requestId, reportCode = "0x010a0057",
+) {
   const targetFlowId = String(flowId || "").trim();
   const receipt = String(requestId || "").trim();
   if (!targetFlowId || !receipt) return false;
@@ -23410,7 +23470,7 @@ async function revealGcloudManualConstructorReceipt(flowId, requestId) {
           force: true,
         });
       }
-      const event = findGcloudManualConstructorReceipt(receipt);
+      const event = findGcloudManualConstructorReceipt(receipt, reportCode);
       if (event) {
         state.replayReceiptEventId = getEventId(event);
         renderEvents();
@@ -23442,7 +23502,9 @@ async function submitAccountControl(
       ? "vv aux 遍历"
       : operation === "cancel_vv_aux_probe"
         ? "停止遍历"
-        : profile;
+        : operation === "construct_0035"
+          ? `${profile} 0035`
+          : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
     let result = await apiPostJson("/api/control/v1/commands", {
@@ -23504,14 +23566,18 @@ async function submitAccountControl(
         "success",
       );
     } else if (ok && resultStatus === "delivered" && channel === "gcloud" && result?.request_id) {
+      const constructorReport = String(
+        result?.report_code || (operation === "construct_0035" ? "0x010a0035" : "0x010a0057"),
+      ).toLowerCase();
       const revealed = await revealGcloudManualConstructorReceipt(
         String(channelState?.flow_id || ""),
         String(result.request_id),
+        constructorReport,
       );
       setAccountControlMessage(
         revealed
-          ? `${identity} · GCloud ${actionLabel}：已完成并定位到入站 0x010a0057 构造响应`
-          : `${identity} · GCloud ${actionLabel}：已完成，但暂未在当前列表定位到 0x010a0057 回执`,
+          ? `${identity} · GCloud ${actionLabel}：已完成并定位到入站 ${constructorReport} 构造响应`
+          : `${identity} · GCloud ${actionLabel}：已完成，但暂未在当前列表定位到 ${constructorReport} 回执`,
         "success",
       );
     }

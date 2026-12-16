@@ -140,6 +140,61 @@ process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textCon
         self.assertIn("0x00000029", buttons[0]["title"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
+    def test_gcloud_descriptor_0035_group_is_independent_from_0057_aux(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("function renderAccountControlPanel(", start)
+        script = r'''
+const document = {createElement(tag) { return {
+  tag, children: [], listeners: {},
+  append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); },
+  addEventListener(type, callback) { this.listeners[type] = callback; },
+  setAttribute() {}, checkValidity() { return true; },
+}; }};
+const state = {accountControl: {busy: new Set(), vvAuxRanges: new Map()}};
+const accountControlReason = reason => String(reason);
+const calls = [];
+const submitAccountControl = (...args) => calls.push(args);
+'''+source[start:end]+r'''
+const descriptorActions = ["v_tl", "vv", "i_j", "v_ic"].map(key => ({
+  key, operation: "construct_0035", resource_name: `mrpcs_${key}.data`,
+  report_code: "0x010a0035", description: "只用 CRC，不用 aux",
+}));
+const channel = {
+  ready: true, online: true, reason: "partial_ready", profile_states: {},
+  request_replay: {ready: false, reason: "gcloud_request_missing"},
+  descriptor_0035_profile_states: {
+    v_tl: {ready: true, reason: "ready", archive_crc32: "0x79f81d31", crc_source: "static_control_table"},
+    vv: {ready: false, reason: "account_context_missing", archive_crc32: "0x1d37ef64"},
+    i_j: {ready: true, reason: "ready", archive_crc32: "0xbddd9b93"},
+    v_ic: {ready: true, reason: "ready", archive_crc32: "0x45211e09"},
+  },
+};
+const group = accountControlChannelNode(
+  "alice", "gcloud", channel, [], [], descriptorActions,
+).children[1].children[0];
+const [label, vtl, vv, ij, vic] = group.children;
+if (label.textContent !== "0035（不使用 aux）") process.exit(2);
+if ([vtl.textContent, vv.textContent, ij.textContent, vic.textContent].join(",") !== "v_tl,vv,i_j,v_ic") process.exit(3);
+if (vtl.disabled || !vv.disabled || ij.disabled || vic.disabled) process.exit(4);
+if (!vtl.title.includes("CRC=0x79f81d31") || !vtl.title.includes("不用 aux")) process.exit(5);
+vtl.listeners.click();
+if (calls.length !== 1 || calls[0][2] !== "v_tl" || calls[0][4] !== "construct_0035") process.exit(6);
+process.stdout.write(JSON.stringify({label: label.textContent, title: vtl.title, call: calls[0].slice(0, 5)}));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        rendered = json.loads(result.stdout)
+        self.assertEqual(rendered["label"], "0035（不使用 aux）")
+        self.assertIn("AccountID 只取当前 GCloud 登录上下文", rendered["title"])
+        self.assertEqual(rendered["call"][4], "construct_0035")
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
     def test_any_8091_vv_aux_probe_button_does_not_require_request_replay(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function accountControlChannelNode(")
@@ -302,6 +357,30 @@ process.stdout.write(JSON.stringify({first: first.title, second: second.title}))
                       "resource.opaque_b_source", "resource.generation", "resource.archive_sha256"):
             self.assertIn(field, channel)
         self.assertIn("尚无完整文件缓存", channel)
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the receipt test")
+    def test_manual_constructor_receipt_matches_dynamic_0035_report(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function findGcloudManualConstructorReceipt(")
+        end = source.index("async function revealGcloudManualConstructorReceipt(", start)
+        script = r'''
+const state = {events: [{
+  dir: 1,
+  summary: "constructor_role=manual_injection constructor_report=0x010a0035 backend_roundtrip_verified=1 constructor_request=abcdef123456",
+}]};
+'''+source[start:end]+r'''
+const hit = findGcloudManualConstructorReceipt("abcdef1234567890", "0x010A0035");
+const miss = findGcloudManualConstructorReceipt("abcdef1234567890", "0x010a0057");
+if (!hit || miss) process.exit(2);
+process.stdout.write(JSON.stringify({summary: hit.summary}));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertIn("constructor_report=0x010a0035", json.loads(result.stdout)["summary"])
 
     def test_runtime_forwards_only_to_injected_provider(self) -> None:
         provider = mock.Mock()

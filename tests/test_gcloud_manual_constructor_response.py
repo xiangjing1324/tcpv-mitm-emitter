@@ -14,7 +14,7 @@ APP_JS = Path(__file__).resolve().parents[1] / "tcpv_mitm_emitter" / "app.js"
 
 class GCloudManualConstructorResponseTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node is required")
-    def test_constructor_evidence_requires_verified_inbound_0057(self) -> None:
+    def test_constructor_evidence_requires_verified_inbound_supported_report(self) -> None:
         source = APP_JS.read_text(encoding="utf-8")
         function = _packet_function(source, "gcloudManualConstructorEvidence")
         script = r'''
@@ -33,6 +33,10 @@ const evidence = gcloudManualConstructorEvidence(response, response.summary);
 assert.equal(evidence.text, '构造响应↓ 0x010a0057 · v_ic');
 assert.equal(evidence.reportCode, '0x010a0057');
 assert.match(evidence.title, /服务端→客户端真实注入，不是客户端请求/);
+const descriptor = {...response, summary:response.summary.replaceAll('0x010a0057','0x010a0035')};
+const descriptorEvidence = gcloudManualConstructorEvidence(descriptor, descriptor.summary);
+assert.equal(descriptorEvidence.text, '构造响应↓ 0x010a0035 · v_ic');
+assert.equal(descriptorEvidence.reportCode, '0x010a0035');
 assert.equal(gcloudManualConstructorEvidence({dir:0, summary:'report=0x010a0009'}, 'report=0x010a0009'), null);
 assert.equal(gcloudManualConstructorEvidence({...response, dir:0, analysis:{transport:{direction:'outbound'}}}, response.summary), null);
 assert.equal(gcloudManualConstructorEvidence({...response, summary:response.summary.replace('0x010a0057','0x010a0009')}, response.summary.replace('0x010a0057','0x010a0009')), null);
@@ -96,7 +100,8 @@ function findEventNodeById(id) { return id === 'response-57' ? node : null; }
         end = source.index("async function tick()", start)
         function = source[start:end]
         self.assertIn("await revealGcloudManualConstructorReceipt(", function)
-        self.assertIn("已完成并定位到入站 0x010a0057 构造响应", function)
+        self.assertIn('operation === "construct_0035" ? "0x010a0035" : "0x010a0057"', function)
+        self.assertIn("已完成并定位到入站 ${constructorReport} 构造响应", function)
 
 
 if __name__ == "__main__":
