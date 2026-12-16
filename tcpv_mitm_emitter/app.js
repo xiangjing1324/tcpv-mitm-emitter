@@ -23186,6 +23186,15 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
   return row;
 }
 
+function accountControlRangeEditing() {
+  const active = document.activeElement;
+  return Boolean(
+    active
+    && typeof active.matches === "function"
+    && active.matches("#accountControlDialog .account-control-range-field input"),
+  );
+}
+
 function renderAccountControlPanel(snapshot) {
   const list = document.querySelector("[data-account-control-list]");
   const nav = document.querySelector("[data-account-control-nav]");
@@ -23272,7 +23281,12 @@ async function refreshAccountControlPanel({ quiet = false } = {}) {
     const snapshot = await apiJson("/api/control/v1/accounts");
     if (!state.accountControl.open || state.accountControl.generation !== generation) return;
     state.accountControl.snapshot = snapshot;
-    renderAccountControlPanel(snapshot);
+    // Polling must not replace a focused range input. Replacing the node every
+    // two seconds drops focus (and mobile IME composition) for every viewer.
+    // Keep the newest server snapshot, then render it on the first poll after
+    // this browser leaves the input. Draft ranges already live in the local
+    // vvAuxRanges map, so different viewers never overwrite one another.
+    if (!accountControlRangeEditing()) renderAccountControlPanel(snapshot);
     if (!quiet) setAccountControlMessage(`已读取 ${Array.isArray(snapshot?.accounts) ? snapshot.accounts.length : 0} 个账号`);
   } catch (error) {
     if (!quiet && state.accountControl.generation === generation) {

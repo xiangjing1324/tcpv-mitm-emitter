@@ -480,6 +480,43 @@ process.stdout.write(JSON.stringify({first: first.title, second: second.title}))
         self.assertIn('if (account?.gcloud?.online === true)', render)
         self.assertIn("当前没有在线的 CS2 或 GCloud 连接", render)
 
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the refresh focus test")
+    def test_account_polling_keeps_focused_aux_input_and_applies_latest_snapshot_later(self) -> None:
+        source = APP_JS.read_text()
+        guard_start = source.index("function accountControlRangeEditing()")
+        guard_end = source.index("function renderAccountControlPanel(", guard_start)
+        refresh_start = source.index("async function refreshAccountControlPanel(")
+        refresh_end = source.index("async function waitForAccountControlResult(", refresh_start)
+        script = r'''
+const state = {accountControl: {
+  open: true, generation: 7, refreshGeneration: 0, snapshot: null,
+}};
+let renderCount = 0;
+let renderedSnapshot = null;
+const document = {activeElement: {
+  matches(selector) { return selector.includes("account-control-range-field input"); },
+}};
+const apiJson = async () => ({accounts: [{identity: "Core"}], revision: 1});
+const renderAccountControlPanel = snapshot => { renderCount += 1; renderedSnapshot = snapshot; };
+const setAccountControlMessage = () => {};
+''' + source[guard_start:guard_end] + source[refresh_start:refresh_end] + r'''
+(async () => {
+  await refreshAccountControlPanel({quiet: true});
+  if (renderCount !== 0 || state.accountControl.snapshot?.revision !== 1) process.exit(2);
+  document.activeElement = null;
+  await refreshAccountControlPanel({quiet: true});
+  if (renderCount !== 1 || renderedSnapshot?.revision !== 1) process.exit(3);
+  process.stdout.write(JSON.stringify({renderCount, revision: renderedSnapshot.revision}));
+})().catch(() => process.exit(4));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(json.loads(result.stdout), {"renderCount": 1, "revision": 1})
+
 
 if __name__ == "__main__":
     unittest.main()
