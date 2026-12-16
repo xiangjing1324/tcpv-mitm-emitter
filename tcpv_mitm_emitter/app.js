@@ -47,6 +47,7 @@ const state = {
     generation: 0,
     refreshGeneration: 0,
     busy: new Set(),
+    vvAuxRanges: new Map(),
   },
   replayReceiptEventId: "",
 };
@@ -22698,6 +22699,7 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_constructor_busy: "GCloud 正在构造",
   gcloud_core_8091_target_required: "仅支持 8091 GCloud",
   gcloud_vv_aux_probe_unavailable: "当前连接不支持 vv aux 遍历",
+  gcloud_vv_aux_range_invalid: "aux 起点/终点无效，或候选超过 1024 个",
   vv_aux_probe_no_005f_match: "候选范围内没有匹配的 005f 下发",
   vv_aux_probe_matched_005f: "已命中匹配的 005f 下发",
   target_context_changed: "连接已经变化，请刷新",
@@ -22779,6 +22781,7 @@ function installAccountControlPanel() {
     .account-control-channel{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;padding:10px 11px}.account-control-channel+.account-control-channel{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
     .account-control-channel-state{display:grid;align-content:start;gap:4px}.account-control-channel-title{display:flex;align-items:center;gap:6px;font-weight:800}.account-control-dot{width:8px;height:8px;border-radius:50%;background:#64748b}.account-control-dot.online{background:#22c55e}.account-control-reason{color:var(--muted);font-size:11px;line-height:1.35}
     .account-control-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:start}.account-control-action{min-width:68px}.account-control-action:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--chip-bg) 76%,var(--accent))}.account-control-action:disabled{opacity:.42;cursor:not-allowed}
+    .account-control-range-action{display:flex;flex-wrap:wrap;gap:5px;align-items:center}.account-control-range-action input{width:82px;height:28px;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-variant-numeric:tabular-nums}.account-control-range-action input:invalid{border-color:#f87171}
     .account-control-resize{position:absolute;z-index:4;touch-action:none}.account-control-resize.n,.account-control-resize.s{left:12px;right:12px;height:8px;cursor:ns-resize}.account-control-resize.n{top:-3px}.account-control-resize.s{bottom:-3px}.account-control-resize.e,.account-control-resize.w{top:12px;bottom:12px;width:8px;cursor:ew-resize}.account-control-resize.e{right:-3px}.account-control-resize.w{left:-3px}.account-control-resize.ne,.account-control-resize.se,.account-control-resize.sw,.account-control-resize.nw{width:16px;height:16px}.account-control-resize.ne{right:-3px;top:-3px;cursor:nesw-resize}.account-control-resize.se{right:-3px;bottom:-3px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 44%,color-mix(in srgb,var(--muted) 75%,transparent) 45% 52%,transparent 53% 62%,color-mix(in srgb,var(--muted) 75%,transparent) 63% 70%,transparent 71%)}.account-control-resize.sw{left:-3px;bottom:-3px;cursor:nesw-resize}.account-control-resize.nw{left:-3px;top:-3px;cursor:nwse-resize}
     .account-control-dialog.minimized{width:min(340px,calc(100vw - 16px))!important;height:auto!important;min-width:0;min-height:0}.account-control-dialog.minimized .account-control-message,.account-control-dialog.minimized .account-control-body,.account-control-dialog.minimized .account-control-resize{display:none}.account-control-dialog.minimized .account-control-shell{height:auto}.account-control-dialog.minimized .account-control-head{border-bottom:0}
     @media(max-width:680px){.account-control-dialog{min-width:0;width:calc(100vw - 16px);height:min(430px,calc(100vh - 16px));max-height:calc(100dvh - 16px)}.account-control-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.account-control-nav{grid-auto-flow:column;grid-auto-columns:minmax(140px,70%);overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.account-control-channel{grid-template-columns:1fr}.account-control-head{align-items:flex-start}.account-control-card-head{display:grid;gap:3px}}
@@ -23058,7 +23061,7 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
           );
       button.title = [
         String(action?.description || ""),
-        isVvAuxProbe ? "固定当前 vv CRC/长度 · 0x0680–0x0700 · 每 2 秒一次 · 命中 005f 后立即停止 · 探测流保留到手动清理重启" : `最近请求序号=${sequenceText}`,
+        isVvAuxProbe ? "固定当前 vv CRC/长度 · 范围可输入（默认 0x0680→0x0600） · 每 2 秒一次 · 命中 005f 后立即停止 · 探测流保留到手动清理重启" : `最近请求序号=${sequenceText}`,
         !isVvAuxProbe && Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
         replay.next_light_continuous === true
           ? `资源持续替换=${String(replay.active_profile || "已开启")}`
@@ -23068,11 +23071,54 @@ function accountControlChannelNode(identity, channelKey, channelState, profiles,
         blockedReason,
       ].filter(Boolean).join(" · ");
       const busyKey = `${identity}|${channelKey}`;
-      button.disabled = !actionReady || state.accountControl.busy.has(busyKey);
-      button.addEventListener("click", () => (
-        submitAccountControl(identity, channelKey, "", channel, key)
-      ));
-      actions.appendChild(button);
+      const busy = state.accountControl.busy.has(busyKey);
+      button.disabled = !actionReady || busy;
+      if (isVvAuxProbe) {
+        const rangeStore = state.accountControl.vvAuxRanges
+          || (state.accountControl.vvAuxRanges = new Map());
+        const rangeKey = `${identity}|${channelKey}`;
+        const saved = rangeStore.get(rangeKey) || {
+          start: String(action?.default_start_aux || "0x0680"),
+          end: String(action?.default_end_aux || "0x0600"),
+        };
+        const group = document.createElement("span");
+        group.className = "account-control-range-action";
+        const startInput = document.createElement("input");
+        const endInput = document.createElement("input");
+        const configureInput = (input, label, value) => {
+          input.type = "text";
+          input.inputMode = "text";
+          input.pattern = "(?:0[xX][0-9a-fA-F]{1,8}|[0-9]{1,10})";
+          input.setAttribute("aria-label", label);
+          input.title = `${label}：十六进制请带 0x`;
+          input.value = value;
+          input.disabled = busy;
+        };
+        configureInput(startInput, "aux 起点", saved.start);
+        configureInput(endInput, "aux 终点", saved.end);
+        const syncRange = () => {
+          rangeStore.set(rangeKey, {start: startInput.value, end: endInput.value});
+          button.disabled = !actionReady || busy
+            || !startInput.checkValidity() || !endInput.checkValidity();
+        };
+        startInput.addEventListener("input", syncRange);
+        endInput.addEventListener("input", syncRange);
+        button.addEventListener("click", () => submitAccountControl(
+          identity,
+          channelKey,
+          "",
+          channel,
+          key,
+          {start_aux: startInput.value, end_aux: endInput.value},
+        ));
+        group.append(startInput, endInput, button);
+        actions.appendChild(group);
+      } else {
+        button.addEventListener("click", () => (
+          submitAccountControl(identity, channelKey, "", channel, key)
+        ));
+        actions.appendChild(button);
+      }
     }
   }
   row.append(stateNode, actions);
@@ -23305,7 +23351,9 @@ async function revealGcloudManualConstructorReceipt(flowId, requestId) {
   return false;
 }
 
-async function submitAccountControl(identity, channel, profile, channelState, operation = "") {
+async function submitAccountControl(
+  identity, channel, profile, channelState, operation = "", operationOptions = {},
+) {
   const busyKey = `${identity}|${channel}`;
   if (state.accountControl.busy.has(busyKey)) return;
   state.accountControl.busy.add(busyKey);
@@ -23325,6 +23373,8 @@ async function submitAccountControl(identity, channel, profile, channelState, op
       target_token: String(channelState?.target_token || ""),
       target_flow_id: String(channelState?.flow_id || ""),
       target_account: String(channelState?.account || ""),
+      start_aux: operationOptions?.start_aux,
+      end_aux: operationOptions?.end_aux,
     });
     const isVvAuxProbe = channel === "gcloud" && operation === "probe_vv_aux";
     if (String(result?.status || "") === "queued" && result?.request_id) {

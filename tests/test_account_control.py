@@ -64,8 +64,9 @@ class AccountControlTests(unittest.TestCase):
 const document = {createElement(tag) { return {
   tag, children: [], append(...items) { this.children.push(...items); },
   appendChild(item) { this.children.push(item); }, addEventListener() {},
+  setAttribute() {}, checkValidity() { return true; },
 }; }};
-const state = {accountControl: {busy: new Set()}};
+const state = {accountControl: {busy: new Set(), vvAuxRanges: new Map()}};
 const accountControlReason = reason => ({
   resource_archive_unavailable: "等待完整资源归档",
   resource_metadata_incomplete: "等待资源元数据",
@@ -147,28 +148,36 @@ process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textCon
 const document = {createElement(tag) { return {
   tag, children: [], append(...items) { this.children.push(...items); },
   appendChild(item) { this.children.push(item); }, addEventListener() {},
+  setAttribute() {}, checkValidity() { return true; },
 }; }};
-const state = {accountControl: {busy: new Set()}};
+const state = {accountControl: {busy: new Set(), vvAuxRanges: new Map()}};
 const accountControlReason = reason => String(reason);
 const submitAccountControl = () => {};
 '''+source[start:end]+r'''
 const actions = [{
   key: "probe_vv_aux", label: "vv aux 遍历", description: "命中 005f 后自动停止",
+  default_start_aux: "0x0680", default_end_aux: "0x0600",
 }];
-const first8091 = accountControlChannelNode("xlf", "gcloud", {
+const firstGroup = accountControlChannelNode("xlf", "gcloud", {
   ready: true, online: true, reason: "partial_ready", profile_states: {},
   vv_aux_probe_ready: true, vv_aux_probe_reason: "ready",
   request_replay: {ready: false, reason: "gcloud_request_missing"},
 }, [], actions).children[1].children[0];
-const non8091 = accountControlChannelNode("Core", "gcloud", {
+const nonGroup = accountControlChannelNode("Core", "gcloud", {
   ready: true, online: true, reason: "ready", profile_states: {},
   vv_aux_probe_ready: false, vv_aux_probe_reason: "gcloud_vv_aux_probe_unavailable",
   request_replay: {ready: true, reason: "ready"},
 }, [], actions).children[1].children[0];
+const [firstStart, firstEnd, first8091] = firstGroup.children;
+const non8091 = nonGroup.children[2];
 if (first8091.textContent !== "vv aux 遍历" || first8091.disabled) process.exit(2);
 if (!first8091.title.includes("命中 005f 后自动停止")) process.exit(3);
 if (!non8091.disabled) process.exit(4);
-process.stdout.write(JSON.stringify({first8091: first8091.title, non8091: non8091.title}));
+if (firstStart.value !== "0x0680" || firstEnd.value !== "0x0600") process.exit(5);
+process.stdout.write(JSON.stringify({
+  first8091: first8091.title, non8091: non8091.title,
+  start: firstStart.value, end: firstEnd.value,
+}));
 '''
         result = subprocess.run(
             [shutil.which("node"), "-e", script],
@@ -178,10 +187,12 @@ process.stdout.write(JSON.stringify({first8091: first8091.title, non8091: non809
         )
         rendered = json.loads(result.stdout)
         self.assertIn("命中 005f 后自动停止", rendered["first8091"])
-        self.assertIn("0x0680–0x0700", rendered["first8091"])
+        self.assertIn("默认 0x0680→0x0600", rendered["first8091"])
         self.assertIn("每 2 秒一次", rendered["first8091"])
         self.assertIn("探测流保留到手动清理重启", rendered["first8091"])
         self.assertIn("gcloud_vv_aux_probe_unavailable", rendered["non8091"])
+        self.assertEqual(rendered["start"], "0x0680")
+        self.assertEqual(rendered["end"], "0x0600")
 
     def test_vv_aux_probe_waits_for_long_running_status_and_shows_match(self) -> None:
         source = APP_JS.read_text()
