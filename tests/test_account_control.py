@@ -66,7 +66,7 @@ const document = {createElement(tag) { return {
   appendChild(item) { this.children.push(item); }, addEventListener() {},
   setAttribute() {}, checkValidity() { return true; },
 }; }};
-const state = {accountControl: {busy: new Set(), vvAuxRanges: new Map()}};
+const state = {accountControl: {busy: new Set()}};
 const accountControlReason = reason => ({
   resource_archive_unavailable: "等待完整资源归档",
   resource_metadata_incomplete: "等待资源元数据",
@@ -140,7 +140,7 @@ process.stdout.write(JSON.stringify(buttons.map(button => ({text: button.textCon
         self.assertIn("0x00000029", buttons[0]["title"])
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
-    def test_gcloud_descriptor_0035_group_is_independent_from_0057_aux(self) -> None:
+    def test_gcloud_controls_filter_retired_vv_constructor_paths_from_old_snapshots(self) -> None:
         source = APP_JS.read_text()
         start = source.index("function accountControlChannelNode(")
         end = source.index("function renderAccountControlPanel(", start)
@@ -152,7 +152,7 @@ const document = {createElement(tag) { return {
   addEventListener(type, callback) { this.listeners[type] = callback; },
   setAttribute() {}, checkValidity() { return true; },
 }; }};
-const state = {accountControl: {busy: new Set(), vvAuxRanges: new Map()}};
+const state = {accountControl: {busy: new Set()}};
 const accountControlReason = reason => String(reason);
 const calls = [];
 const submitAccountControl = (...args) => calls.push(args);
@@ -171,71 +171,36 @@ const channel = {
     v_ic: {ready: true, reason: "ready", archive_crc32: "0x45211e09"},
   },
 };
-const group = accountControlChannelNode(
-  "alice", "gcloud", channel, [], [], descriptorActions,
-).children[1].children[0];
-const [label, vtl, vv, ij, vic] = group.children;
+const channelActions = accountControlChannelNode(
+  "alice", "gcloud", channel,
+  [
+    {key: "v_tl", resource_name: "mrpcs_i_v_tl.data"},
+    {key: "vv", resource_name: "mrpcs_i_vv.data"},
+    {key: "v_ic", resource_name: "mrpcs_i_v_ic.data"},
+  ],
+  [
+    {key: "probe_vv_aux", label: "vv aux 遍历"},
+    {key: "cancel_vv_aux_probe", label: "停止遍历"},
+    {key: "replace_next_light", label: "替换下个轻量上报"},
+  ],
+  descriptorActions,
+).children[1].children;
+const [vtlProfile, vicProfile, descriptorGroup, replay] = channelActions;
+const [label, vtl, ij, vic] = descriptorGroup.children;
 if (label.textContent !== "0035（不使用 aux）") process.exit(2);
-if ([vtl.textContent, vv.textContent, ij.textContent, vic.textContent].join(",") !== "v_tl,vv,i_j,v_ic") process.exit(3);
-if (vtl.disabled || !vv.disabled || ij.disabled || vic.disabled) process.exit(4);
+if ([vtlProfile.textContent, vicProfile.textContent].join(",") !== "v_tl,v_ic") process.exit(3);
+if ([vtl.textContent, ij.textContent, vic.textContent].join(",") !== "v_tl,i_j,v_ic") process.exit(4);
+if (vtl.disabled || ij.disabled || vic.disabled) process.exit(5);
 if (!vtl.title.includes("CRC=0x79f81d31") || !vtl.title.includes("不用 aux")) process.exit(5);
+if (replay.textContent !== "替换下个轻量上报") process.exit(6);
+if (channelActions.some(node => String(node.textContent || "") === "vv" || String(node.textContent || "").includes("遍历"))) process.exit(7);
 vtl.listeners.click();
-if (calls.length !== 1 || calls[0][2] !== "v_tl" || calls[0][4] !== "construct_0035") process.exit(6);
-process.stdout.write(JSON.stringify({label: label.textContent, title: vtl.title, call: calls[0].slice(0, 5)}));
-'''
-        result = subprocess.run(
-            [shutil.which("node"), "-e", script],
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        rendered = json.loads(result.stdout)
-        self.assertEqual(rendered["label"], "0035（不使用 aux）")
-        self.assertIn("AccountID 只取当前 GCloud 登录上下文", rendered["title"])
-        self.assertEqual(rendered["call"][4], "construct_0035")
-
-    @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
-    def test_any_8091_vv_aux_probe_button_does_not_require_request_replay(self) -> None:
-        source = APP_JS.read_text()
-        start = source.index("function accountControlChannelNode(")
-        end = source.index("function renderAccountControlPanel(", start)
-        script = r'''
-const document = {createElement(tag) { return {
-  tag, children: [], append(...items) { this.children.push(...items); },
-  appendChild(item) { this.children.push(item); }, addEventListener() {},
-  setAttribute() {}, checkValidity() { return true; },
-}; }};
-const state = {accountControl: {busy: new Set(), vvAuxRanges: new Map()}};
-const accountControlReason = reason => String(reason);
-const submitAccountControl = () => {};
-'''+source[start:end]+r'''
-const actions = [{
-  key: "probe_vv_aux", label: "vv aux 遍历", description: "命中 005f 后自动停止",
-  default_start_aux: "0x0680", default_end_aux: "0x0600",
-}];
-const firstGroup = accountControlChannelNode("xlf", "gcloud", {
-  ready: true, online: true, reason: "partial_ready", profile_states: {},
-  vv_aux_probe_ready: true, vv_aux_probe_reason: "ready",
-  request_replay: {ready: false, reason: "gcloud_request_missing"},
-}, [], actions).children[1].children[0];
-const nonGroup = accountControlChannelNode("Core", "gcloud", {
-  ready: true, online: true, reason: "ready", profile_states: {},
-  vv_aux_probe_ready: false, vv_aux_probe_reason: "gcloud_vv_aux_probe_unavailable",
-  request_replay: {ready: true, reason: "ready"},
-}, [], actions).children[1].children[0];
-const [firstStartField, firstEndField, first8091] = firstGroup.children;
-const [firstStartLabel, firstStart] = firstStartField.children;
-const [firstEndLabel, firstEnd] = firstEndField.children;
-const non8091 = nonGroup.children[2];
-if (first8091.textContent !== "vv aux 遍历" || first8091.disabled) process.exit(2);
-if (!first8091.title.includes("命中 005f 后自动停止")) process.exit(3);
-if (!non8091.disabled) process.exit(4);
-if (firstStart.value !== "0x0680" || firstEnd.value !== "0x0600") process.exit(5);
-if (firstStartLabel.textContent !== "起点" || firstEndLabel.textContent !== "终点") process.exit(6);
+if (calls.length !== 1 || calls[0][2] !== "v_tl" || calls[0][4] !== "construct_0035") process.exit(8);
 process.stdout.write(JSON.stringify({
-  first8091: first8091.title, non8091: non8091.title,
-  start: firstStart.value, end: firstEnd.value,
-  startLabel: firstStartLabel.textContent, endLabel: firstEndLabel.textContent,
+  profiles: [vtlProfile.textContent, vicProfile.textContent],
+  descriptors: [vtl.textContent, ij.textContent, vic.textContent],
+  replay: replay.textContent,
+  label: label.textContent, title: vtl.title, call: calls[0].slice(0, 5),
 }));
 '''
         result = subprocess.run(
@@ -245,63 +210,41 @@ process.stdout.write(JSON.stringify({
             text=True,
         )
         rendered = json.loads(result.stdout)
-        self.assertIn("命中 005f 后自动停止", rendered["first8091"])
-        self.assertIn("默认 0x0680→0x0600", rendered["first8091"])
-        self.assertIn("每 2 秒一次", rendered["first8091"])
-        self.assertIn("探测流保留到手动清理重启", rendered["first8091"])
-        self.assertIn("gcloud_vv_aux_probe_unavailable", rendered["non8091"])
-        self.assertEqual(rendered["start"], "0x0680")
-        self.assertEqual(rendered["end"], "0x0600")
-        self.assertEqual(rendered["startLabel"], "起点")
-        self.assertEqual(rendered["endLabel"], "终点")
-
-    def test_vv_aux_probe_waits_for_long_running_status_and_shows_match(self) -> None:
-        source = APP_JS.read_text()
-        self.assertIn("channel, identity, requestId, maxAttempts = 48, onProgress = null", source)
-        self.assertIn("isVvAuxProbe ? 1600 : 48", source)
-        self.assertIn('["delivered", "cancelled", "failed", "unknown"]', source)
-        self.assertIn("progress?.candidate_index", source)
-        self.assertIn("progress?.candidate_aux", source)
-        self.assertIn('result?.matched_aux ? `aux=${String(result.matched_aux)}`', source)
-        self.assertIn("result?.observed_archive_length", source)
-        self.assertIn('operation === "probe_vv_aux"', source)
+        self.assertEqual(rendered["profiles"], ["v_tl", "v_ic"])
+        self.assertEqual(rendered["descriptors"], ["v_tl", "i_j", "v_ic"])
+        self.assertEqual(rendered["replay"], "替换下个轻量上报")
+        self.assertEqual(rendered["label"], "0035（不使用 aux）")
+        self.assertIn("AccountID 只取当前 GCloud 登录上下文", rendered["title"])
+        self.assertEqual(rendered["call"][4], "construct_0035")
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
-    def test_vv_aux_inputs_default_to_hex_and_cancel_stays_clickable_while_probe_runs(self) -> None:
+    def test_submit_rejects_retired_gcloud_vv_paths_but_keeps_cs2_vv(self) -> None:
         source = APP_JS.read_text()
-        start = source.index("function accountControlChannelNode(")
-        end = source.index("function renderAccountControlPanel(", start)
+        start = source.index("async function submitAccountControl(")
+        end = source.index("async function tick()", start)
         script = r'''
-const document = {createElement(tag) { return {
-  tag, children: [], append(...items) { this.children.push(...items); },
-  appendChild(item) { this.children.push(item); }, addEventListener() {},
-  setAttribute() {}, checkValidity() { return true; },
-}; }};
-const state = {accountControl: {
-  busy: new Set(["Core|gcloud"]), vvAuxRanges: new Map(),
-}};
+const state = {accountControl: {busy: new Set(), snapshot: {}}};
+const calls = [];
+const renderAccountControlPanel = () => {};
+const setAccountControlMessage = () => {};
 const accountControlReason = reason => String(reason);
-const submitAccountControl = () => {};
-'''+source[start:end]+r'''
-const actions = [
-  {key: "probe_vv_aux", label: "vv aux 遍历", default_start_aux: "0x0680", default_end_aux: "0x0600"},
-  {key: "cancel_vv_aux_probe", label: "停止遍历", description: "不重启，不清记录"},
-];
-const rendered = accountControlChannelNode("Core", "gcloud", {
-  ready: false, online: true, reason: "gcloud_constructor_busy", profile_states: {},
-  vv_aux_probe_ready: false, vv_aux_probe_reason: "gcloud_vv_aux_probe_unavailable",
-  vv_aux_probe_running: true, vv_aux_probe_cancel_ready: true,
-  request_replay: {ready: false, reason: "gcloud_constructor_busy"},
-}, [], actions).children[1].children;
-const probeGroup = rendered[0];
-const probeButton = probeGroup.children[2];
-const startInput = probeGroup.children[0].children[1];
-const cancelButton = rendered[1];
-if (!probeButton.disabled) process.exit(2);
-if (cancelButton.disabled || cancelButton.textContent !== "停止遍历") process.exit(3);
-if (startInput.pattern !== "(?:0[xX])?[0-9a-fA-F]{1,8}") process.exit(4);
-if (!startInput.title.includes("0x 可省略")) process.exit(5);
-process.stdout.write(JSON.stringify({pattern: startInput.pattern, title: startInput.title, cancel: cancelButton.title}));
+const apiPostJson = async (_path, body) => {
+  calls.push(body);
+  return {success: true, status: "delivered"};
+};
+const refreshAccountControlPanel = async () => {};
+const waitForAccountControlResult = async () => ({success: true, status: "delivered"});
+const revealGcloudRequestReplayReceipt = async () => false;
+const revealGcloudManualConstructorReceipt = async () => false;
+''' + source[start:end] + r'''
+(async () => {
+  await submitAccountControl("alice", "gcloud", "vv", {});
+  await submitAccountControl("alice", "gcloud", "vv", {}, "construct_0035");
+  await submitAccountControl("alice", "gcloud", "", {}, "probe_vv_aux");
+  await submitAccountControl("alice", "gcloud", "", {}, "cancel_vv_aux_probe");
+  await submitAccountControl("alice", "cs2", "vv", {});
+  process.stdout.write(JSON.stringify(calls));
+})().catch(error => { console.error(error); process.exit(9); });
 '''
         result = subprocess.run(
             [shutil.which("node"), "-e", script],
@@ -309,10 +252,17 @@ process.stdout.write(JSON.stringify({pattern: startInput.pattern, title: startIn
             capture_output=True,
             text=True,
         )
-        rendered = json.loads(result.stdout)
-        self.assertEqual(rendered["pattern"], "(?:0[xX])?[0-9a-fA-F]{1,8}")
-        self.assertIn("0x 可省略", rendered["title"])
-        self.assertIn("不重启连接，不清理记录", rendered["cancel"])
+        submitted = json.loads(result.stdout)
+        self.assertEqual(len(submitted), 1)
+        self.assertEqual(submitted[0]["channel"], "cs2")
+        self.assertEqual(submitted[0]["profile"], "vv")
+
+    def test_retired_gcloud_vv_ui_compatibility_code_is_removed(self) -> None:
+        source = APP_JS.read_text()
+        self.assertNotIn("vvAuxRanges", source)
+        self.assertNotIn("account-control-range-action", source)
+        self.assertNotIn("vv_aux_probe_ready", source)
+        self.assertNotIn("candidate_aux", source)
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the button rendering test")
     def test_live_metadata_changes_the_actual_button_tooltip(self) -> None:
@@ -559,11 +509,9 @@ process.stdout.write(JSON.stringify({summary: hit.summary}));
         self.assertIn('if (account?.gcloud?.online === true)', render)
         self.assertIn("当前没有在线的 CS2 或 GCloud 连接", render)
 
-    @unittest.skipUnless(shutil.which("node"), "node is needed for the refresh focus test")
-    def test_account_polling_keeps_focused_aux_input_and_applies_latest_snapshot_later(self) -> None:
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the refresh test")
+    def test_account_polling_applies_latest_snapshot_without_retired_aux_editor_guard(self) -> None:
         source = APP_JS.read_text()
-        guard_start = source.index("function accountControlRangeEditing()")
-        guard_end = source.index("function renderAccountControlPanel(", guard_start)
         refresh_start = source.index("async function refreshAccountControlPanel(")
         refresh_end = source.index("async function waitForAccountControlResult(", refresh_start)
         script = r'''
@@ -572,17 +520,11 @@ const state = {accountControl: {
 }};
 let renderCount = 0;
 let renderedSnapshot = null;
-const document = {activeElement: {
-  matches(selector) { return selector.includes("account-control-range-field input"); },
-}};
 const apiJson = async () => ({accounts: [{identity: "Core"}], revision: 1});
 const renderAccountControlPanel = snapshot => { renderCount += 1; renderedSnapshot = snapshot; };
 const setAccountControlMessage = () => {};
-''' + source[guard_start:guard_end] + source[refresh_start:refresh_end] + r'''
+''' + source[refresh_start:refresh_end] + r'''
 (async () => {
-  await refreshAccountControlPanel({quiet: true});
-  if (renderCount !== 0 || state.accountControl.snapshot?.revision !== 1) process.exit(2);
-  document.activeElement = null;
   await refreshAccountControlPanel({quiet: true});
   if (renderCount !== 1 || renderedSnapshot?.revision !== 1) process.exit(3);
   process.stdout.write(JSON.stringify({renderCount, revision: renderedSnapshot.revision}));

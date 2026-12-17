@@ -19,7 +19,9 @@ def test_fail_closed_8092_hold_uses_held_badge_instead_of_unchanged() -> None:
             "eventModificationEvidence",
             "syncEventModificationIndicator",
             "cs2RelayEvidence",
+            "cs2RelayLabel",
             "cs2VvFollowupText",
+            "cs2RelayVisualConfirmed",
         )
     )
     script = r"""
@@ -111,20 +113,61 @@ const structuredRelay = cs2RelayEvidence({
       source_forwarded_to_client: false,
       cs2_followup_kind: 'vv_0022_three_templates',
       cs2_followup_reason: 'cs2_vv_reply_three_templates_injected',
+      cs2_followup_plaintext_lengths: [43, 279, 55],
     },
   },
 });
 assert.equal(structuredRelay.failClosedHold, true);
-assert.equal(cs2VvFollowupText(structuredRelay), '43B→276B→55B 已发送');
+assert.equal(structuredRelay.cs2FollowupSucceeded, true);
+assert.equal(cs2RelayVisualConfirmed(structuredRelay), true);
+assert.equal(cs2VvFollowupText(structuredRelay), '43B→279B→55B 已发送');
+
+const compactSuccessRelay = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=vv_0022_three_template_hold relay_delivery_mode=fail_closed_hold cs2_followup=vv_0022_three_templates cs2_followup_status=cs2_vv_reply_three_templates_injected cs2_followup_lengths=43,279,55',
+});
+assert.deepEqual(compactSuccessRelay.cs2FollowupLengths, [43, 279, 55]);
+assert.equal(compactSuccessRelay.cs2FollowupSucceeded, true);
+assert.equal(cs2VvFollowupText(compactSuccessRelay), '43B→279B→55B 已发送');
 
 const failedRelay = cs2RelayEvidence({
   summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=vv_0022_three_template_hold relay_delivery_mode=fail_closed_hold cs2_followup=vv_0022_three_templates cs2_followup_status=cs2_vv_reply_failed:ValueError',
 });
 assert.equal(failedRelay.failClosedHold, true);
+assert.equal(failedRelay.cs2FollowupSucceeded, false);
+assert.equal(cs2RelayVisualConfirmed({...failedRelay, confirmed: true}), false);
 assert.equal(
   cs2VvFollowupText(failedRelay),
   '三模板发送失败（cs2_vv_reply_failed:ValueError）',
 );
+
+const unknownRelay = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=vv_0022_three_template_hold relay_delivery_mode=fail_closed_hold cs2_followup=vv_0022_three_templates cs2_followup_status=cs2_vv_reply_send_unknown:RuntimeError',
+});
+assert.equal(unknownRelay.cs2FollowupSucceeded, false);
+assert.equal(cs2RelayVisualConfirmed(unknownRelay), false);
+assert.equal(
+  cs2VvFollowupText(unknownRelay),
+  '三模板发送结果未知（cs2_vv_reply_send_unknown:RuntimeError）',
+);
+
+const duplicateRelay = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=vv_0022_three_template_hold relay_delivery_mode=fail_closed_hold cs2_followup=vv_0022_three_templates cs2_followup_status=cs2_vv_reply_duplicate_committed gcloud_followup=vv gcloud_followup_status=delivered',
+});
+assert.equal(duplicateRelay.cs2FollowupSucceeded, false);
+assert.equal(duplicateRelay.gcloudFollowupProfile, '');
+assert.equal(cs2RelayLabel(duplicateRelay), '原响应已滞空');
+assert.equal(
+  cs2VvFollowupText(duplicateRelay),
+  '三模板已去重，未重复发送（cs2_vv_reply_duplicate_committed）',
+);
+
+for (const profile of ['v_tl', 'i_j', 'v_ic']) {
+  const nonVvDelivered = cs2RelayEvidence({
+    summary: `protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=local_stall_no_8091 relay_delivery_mode=fail_closed_hold gcloud_followup=${profile} gcloud_followup_status=delivered`,
+  });
+  assert.equal(nonVvDelivered.gcloudFollowupProfile, profile);
+  assert.equal(cs2RelayVisualConfirmed(nonVvDelivered), true);
+}
 """
     result = subprocess.run(
         ["node"], input=script, text=True, capture_output=True, timeout=5
@@ -142,8 +185,18 @@ def test_hold_badge_has_prominent_web_style_and_details_keep_delivery_boundary()
     assert "background: color-mix(in srgb, var(--resp) 16%, var(--panel))" in web_py
     assert 'relay.role === "source_stall" ? "源字节未改写"' in app_js
     assert '"8092 原响应滞空 · 未进入 8091"' in app_js
-    assert 'return "43B→276B→55B 已发送"' in app_js
+    assert "cs2_followup_lengths" in app_js
+    assert 'join("→")' in app_js
     assert "三模板发送失败" in app_js
+    assert "三模板发送结果未知" in app_js
+    assert "三模板已去重，未重复发送" in app_js
+    assert "cs2RelayVisualConfirmed(relay)" in app_js
+    assert "relay.failClosedHold" in app_js
+    assert 'relay.cs2FollowupKind === "vv_0022_three_templates"' in app_js
+    assert "return relay.cs2FollowupSucceeded === true" in app_js
+    assert '["delivered", "delivered_after_claim"]' in app_js
+    assert 'relay.confirmed || relay.failClosedHold' not in app_js
+    assert 'else if (constructor?.profile === "v_ic") subject = "v_ic"' in app_js
 
 
 def load_tests(

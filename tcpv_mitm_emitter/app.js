@@ -47,7 +47,6 @@ const state = {
     generation: 0,
     refreshGeneration: 0,
     busy: new Set(),
-    vvAuxRanges: new Map(),
   },
   replayReceiptEventId: "",
 };
@@ -9384,6 +9383,7 @@ function gcloudManualConstructorEvidence(ev, summaryText = "") {
   ) return null;
   const rawProfile = field("constructor_profile");
   const profile = rawProfile.replace(/^gcloud_/i, "") || "MRPCS";
+  if (profile.toLowerCase() === "vv") return null;
   const resource = field("constructor_resource").replaceAll("+", " + ");
   const requestId = field("constructor_request");
   return {
@@ -19199,6 +19199,27 @@ function cs2RelayEvidence(ev, summaryText) {
   const deliverySucceeded = confirmed
     && ["delivered", "delivered_after_claim"].includes(status);
   if (!targetReceived && !deliverySucceeded && !failClosedHold) return null;
+  const structuredFollowupLengths = Array.isArray(detail?.cs2_followup_plaintext_lengths)
+    ? detail.cs2_followup_plaintext_lengths : [];
+  const compactFollowupLengths = String(
+    /(?:^|\s)cs2_followup_lengths=([0-9]+(?:,[0-9]+){2})(?=\s|$)/.exec(summary)?.[1] || "",
+  ).split(",").filter(Boolean);
+  const parsedFollowupLengths = (structuredFollowupLengths.length
+    ? structuredFollowupLengths : compactFollowupLengths).map(Number);
+  const cs2FollowupLengths = parsedFollowupLengths.length === 3
+    && parsedFollowupLengths.every(value => Number.isSafeInteger(value) && value > 0)
+    ? parsedFollowupLengths : [];
+  const cs2FollowupKind = String(detail?.cs2_followup_kind
+    || /(?:^|\s)cs2_followup=([^\s]+)/.exec(summary)?.[1] || "");
+  const cs2FollowupReason = String(detail?.cs2_followup_reason
+    || /(?:^|\s)cs2_followup_status=([^\s]+)/.exec(summary)?.[1] || "");
+  const cs2FollowupSucceeded = cs2FollowupKind === "vv_0022_three_templates"
+    && cs2FollowupReason === "cs2_vv_reply_three_templates_injected";
+  const rawGcloudFollowupProfile = String(detail?.gcloud_followup_profile
+    || /(?:^|\s)gcloud_followup=([^\s]+)/.exec(summary)?.[1] || "");
+  const gcloudFollowupProfile = ["vv", "gcloud_vv"].includes(
+    rawGcloudFollowupProfile.toLowerCase(),
+  ) ? "" : rawGcloudFollowupProfile;
   return {
     route,
     role,
@@ -19219,14 +19240,15 @@ function cs2RelayEvidence(ev, summaryText) {
     eventId: String(detail?.event_id
       || /(?:^|\s)relay_event=([^\s]+)/.exec(summary)?.[1] || ""),
     deliveryMode,
-    cs2FollowupKind: String(detail?.cs2_followup_kind
-      || /(?:^|\s)cs2_followup=([^\s]+)/.exec(summary)?.[1] || ""),
-    cs2FollowupReason: String(detail?.cs2_followup_reason
-      || /(?:^|\s)cs2_followup_status=([^\s]+)/.exec(summary)?.[1] || ""),
-    gcloudFollowupProfile: String(detail?.gcloud_followup_profile
-      || /(?:^|\s)gcloud_followup=([^\s]+)/.exec(summary)?.[1] || ""),
-    gcloudFollowupReason: String(detail?.gcloud_followup_reason
-      || /(?:^|\s)gcloud_followup_status=([^\s]+)/.exec(summary)?.[1] || ""),
+    cs2FollowupKind,
+    cs2FollowupReason,
+    cs2FollowupLengths,
+    cs2FollowupSucceeded,
+    gcloudFollowupProfile,
+    gcloudFollowupReason: gcloudFollowupProfile
+      ? String(detail?.gcloud_followup_reason
+        || /(?:^|\s)gcloud_followup_status=([^\s]+)/.exec(summary)?.[1] || "")
+      : "",
   };
 }
 
@@ -19286,6 +19308,7 @@ function cs2ConstructorLabel(constructor) {
   if (constructor?.profile === "v_tl") subject = "v_tl";
   else if (constructor?.profile === "vv") subject = "vv";
   else if (constructor?.profile === "i_j") subject = "i_j";
+  else if (constructor?.profile === "v_ic") subject = "v_ic";
   else if (constructor?.profile === "v_tl_vv_no_account") subject = "v_tl+vv";
   const delay = Number(constructor?.delaySeconds);
   const delayLabel = Number.isFinite(delay) && delay >= 0
@@ -19342,9 +19365,28 @@ function syncGcloudRequestReplayBadge(summaryNode, ev, summaryText) {
 function cs2VvFollowupText(relay) {
   if (relay?.cs2FollowupKind !== "vv_0022_three_templates") return "";
   if (relay.cs2FollowupReason === "cs2_vv_reply_three_templates_injected") {
-    return "43B→276B→55B 已发送";
+    return relay.cs2FollowupLengths?.length === 3
+      ? `${relay.cs2FollowupLengths.map(value => `${value}B`).join("→")} 已发送`
+      : "三模板已发送（实际长度未记录）";
+  }
+  if (relay.cs2FollowupReason.startsWith("cs2_vv_reply_send_unknown")) {
+    return `三模板发送结果未知（${relay.cs2FollowupReason}）`;
+  }
+  if (relay.cs2FollowupReason.startsWith("cs2_vv_reply_duplicate_")) {
+    return `三模板已去重，未重复发送（${relay.cs2FollowupReason}）`;
   }
   return `三模板发送失败（${relay.cs2FollowupReason || "未知原因"}）`;
+}
+
+function cs2RelayVisualConfirmed(relay) {
+  if (!relay) return false;
+  if (!relay.failClosedHold) return relay.confirmed === true;
+  if (relay.cs2FollowupKind === "vv_0022_three_templates") {
+    return relay.cs2FollowupSucceeded === true;
+  }
+  return relay.confirmed === true
+    || relay.cs2FollowupReason === "cs2_template_reply_injected"
+    || ["delivered", "delivered_after_claim"].includes(relay.gcloudFollowupReason);
 }
 
 function ensureCS2RelayStyles() {
@@ -19365,7 +19407,7 @@ function appendCS2RelayStatus(panel, relay) {
   if (!panel || !relay) return;
   ensureCS2RelayStyles();
   const relayStatus = document.createElement("div");
-  relayStatus.className = `cs2-relay-status${relay.confirmed || relay.failClosedHold ? " cs2-relay-status-confirmed" : ""}`;
+  relayStatus.className = `cs2-relay-status${cs2RelayVisualConfirmed(relay) ? " cs2-relay-status-confirmed" : ""}`;
   const relayTitle = document.createElement("strong");
   relayTitle.textContent = cs2RelayLabel(relay);
   const relayMeta = document.createElement("small");
@@ -19931,8 +19973,9 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
   const relay = cs2RelayEvidence(ev, summary);
   if (relay) {
     const relayChip = document.createElement("span");
-    relayChip.className = `summary-insight-chip cs2-summary-relay${relay.confirmed ? " cs2-summary-relay-confirmed" : ""}${relay.failClosedHold ? " cs2-summary-relay-held" : ""}`;
-    relayChip.textContent = cs2RelayLabel(relay);
+    relayChip.className = `summary-insight-chip cs2-summary-relay${cs2RelayVisualConfirmed(relay) ? " cs2-summary-relay-confirmed" : ""}${relay.failClosedHold ? " cs2-summary-relay-held" : ""}`;
+    const vvFollowup = cs2VvFollowupText(relay);
+    relayChip.textContent = `${cs2RelayLabel(relay)}${vvFollowup ? ` · ${vvFollowup}` : ""}`;
     relayChip.title = relay.targetReceived
       ? relay.route === "8091->8092"
         ? `8092 已接收 8091 完整应用包，并按 8092 当前会话重构注入${relay.sourcePlaintextLength ? ` · 源应用 ${relay.sourcePlaintextLength} B` : ""}${relay.targetPlaintextLength ? ` → 目标应用 ${relay.targetPlaintextLength} B` : ""} · event ${relay.eventId || "-"}`
@@ -19940,7 +19983,7 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
       : relay.confirmed
       ? `8092 原包已交给 8091，并由 8091 会话重加密发送${relay.frameLength ? ` · ${relay.frameLength} B` : ""} · event ${relay.eventId || "-"}`
       : relay.failClosedHold
-      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudFollowupReason || "pending"}` : ""}`
+      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudFollowupReason || "pending"}` : ""}${vvFollowup ? ` · ${vvFollowup}` : ""}`
       : `${cs2RelayLabel(relay)} · status ${relay.status}`;
     strip.appendChild(relayChip);
   }
@@ -20686,7 +20729,6 @@ function ensureCS2TersafeCompactStyles() {
     .cs2-summary-insights .cs2-summary-native{flex:0 1 auto;color:#86efac;border-color:#22c55e52;background:#22c55e16}
     .cs2-summary-insights .cs2-summary-relay{flex:0 1 auto;color:#fbbf24;border-color:#f59e0b52;background:#f59e0b16}
     .cs2-summary-insights .cs2-summary-relay-confirmed{color:#4ade80;border-color:#22c55e52;background:#22c55e16}
-    .cs2-summary-insights .cs2-summary-relay-held{color:#4ade80;border-color:#22c55e52;background:#22c55e16}
     .cs2-summary-insights .cs2-summary-device{flex:0 1 auto;max-width:17ch}
     .cs2-summary-insights .cs2-summary-files{flex:0 1 auto;max-width:min(100%,30ch)}
     .cs2-handshake-panel .cs2-handshake-node-meta{display:flex;flex-wrap:wrap;gap:5px 16px;padding:7px 10px;border-bottom:1px solid var(--line);color:var(--muted);font-size:12px}
@@ -22795,12 +22837,6 @@ const ACCOUNT_CONTROL_REASON_LABELS = {
   gcloud_descriptor_0035_override_invalid: "GCloud 0035 不接受长度或 aux 覆盖",
   gcloud_descriptor_0035_roundtrip_failed: "GCloud 0035 本地回解校验失败",
   gcloud_core_8091_target_required: "仅支持 8091 GCloud",
-  gcloud_vv_aux_probe_unavailable: "当前连接不支持 vv aux 遍历",
-  gcloud_vv_aux_probe_not_running: "当前没有正在运行的遍历",
-  gcloud_vv_aux_range_invalid: "aux 起点/终点无效，或候选超过 1024 个",
-  vv_aux_probe_cancelled: "遍历已停止",
-  vv_aux_probe_no_005f_match: "候选范围内没有匹配的 005f 下发",
-  vv_aux_probe_matched_005f: "已命中匹配的 005f 下发",
   target_context_changed: "连接已经变化，请刷新",
   gcloud_target_changed: "连接已经变化，请刷新",
   command_queue_full: "构造队列已满",
@@ -22881,7 +22917,6 @@ function installAccountControlPanel() {
     .account-control-channel-state{display:grid;align-content:start;gap:4px}.account-control-channel-title{display:flex;align-items:center;gap:6px;font-weight:800}.account-control-dot{width:8px;height:8px;border-radius:50%;background:#64748b}.account-control-dot.online{background:#22c55e}.account-control-reason{color:var(--muted);font-size:11px;line-height:1.35}
     .account-control-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:start}.account-control-action{min-width:68px}.account-control-action:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--chip-bg) 76%,var(--accent))}.account-control-action:disabled{opacity:.42;cursor:not-allowed}
     .account-control-action-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;padding-top:7px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}.account-control-action-group-label{min-width:100%;color:var(--muted);font-size:10px;font-weight:700}
-    .account-control-range-action{display:flex;flex-wrap:wrap;gap:6px;align-items:end}.account-control-range-field{display:grid;gap:2px;color:var(--muted);font-size:10px;line-height:1}.account-control-range-field input{width:88px;height:28px;padding:3px 7px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--text);font:inherit;font-size:12px;font-variant-numeric:tabular-nums}.account-control-range-field input:invalid{border-color:#f87171}
     .account-control-resize{position:absolute;z-index:4;touch-action:none}.account-control-resize.n,.account-control-resize.s{left:12px;right:12px;height:8px;cursor:ns-resize}.account-control-resize.n{top:-3px}.account-control-resize.s{bottom:-3px}.account-control-resize.e,.account-control-resize.w{top:12px;bottom:12px;width:8px;cursor:ew-resize}.account-control-resize.e{right:-3px}.account-control-resize.w{left:-3px}.account-control-resize.ne,.account-control-resize.se,.account-control-resize.sw,.account-control-resize.nw{width:16px;height:16px}.account-control-resize.ne{right:-3px;top:-3px;cursor:nesw-resize}.account-control-resize.se{right:-3px;bottom:-3px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 44%,color-mix(in srgb,var(--muted) 75%,transparent) 45% 52%,transparent 53% 62%,color-mix(in srgb,var(--muted) 75%,transparent) 63% 70%,transparent 71%)}.account-control-resize.sw{left:-3px;bottom:-3px;cursor:nesw-resize}.account-control-resize.nw{left:-3px;top:-3px;cursor:nwse-resize}
     .account-control-dialog.minimized{width:min(340px,calc(100vw - 16px))!important;height:auto!important;min-width:0;min-height:0}.account-control-dialog.minimized .account-control-message,.account-control-dialog.minimized .account-control-body,.account-control-dialog.minimized .account-control-resize{display:none}.account-control-dialog.minimized .account-control-shell{height:auto}.account-control-dialog.minimized .account-control-head{border-bottom:0}
     @media(max-width:680px){.account-control-dialog{min-width:0;width:calc(100vw - 16px);height:min(430px,calc(100vh - 16px));max-height:calc(100dvh - 16px)}.account-control-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.account-control-nav{grid-auto-flow:column;grid-auto-columns:minmax(140px,70%);overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.account-control-channel{grid-template-columns:1fr}.account-control-head{align-items:flex-start}.account-control-card-head{display:grid;gap:3px}}
@@ -23079,10 +23114,13 @@ function accountControlChannelNode(
   const profileStates = channel.profile_states && typeof channel.profile_states === "object"
     ? channel.profile_states
     : {};
-  const enabledProfiles = (Array.isArray(profiles) ? profiles : [])
+  const visibleProfiles = (Array.isArray(profiles) ? profiles : []).filter(profile => (
+    channelKey !== "gcloud" || String(profile?.key || "").toLowerCase() !== "vv"
+  ));
+  const enabledProfiles = visibleProfiles
     .map(profile => String(profile?.key || ""))
     .filter(key => key && profileStates?.[key]?.ready === true);
-  const blockedProfiles = (Array.isArray(profiles) ? profiles : [])
+  const blockedProfiles = visibleProfiles
     .map(profile => {
       const key = String(profile?.key || "");
       const profileState = profileStates?.[key];
@@ -23099,7 +23137,7 @@ function accountControlChannelNode(
 
   const actions = document.createElement("div");
   actions.className = "account-control-actions";
-  for (const profile of Array.isArray(profiles) ? profiles : []) {
+  for (const profile of visibleProfiles) {
     const key = String(profile?.key || "");
     if (!key) continue;
     const button = document.createElement("button");
@@ -23135,9 +23173,9 @@ function accountControlChannelNode(
       && typeof channel.descriptor_0035_profile_states === "object"
       ? channel.descriptor_0035_profile_states
       : {};
-    const availableDescriptorActions = Array.isArray(descriptorActions)
+    const availableDescriptorActions = (Array.isArray(descriptorActions)
       ? descriptorActions
-      : [];
+      : []).filter(action => String(action?.key || "").toLowerCase() !== "vv");
     if (availableDescriptorActions.length) {
       const descriptorGroup = document.createElement("div");
       descriptorGroup.className = "account-control-action-group";
@@ -23183,46 +23221,33 @@ function accountControlChannelNode(
     const replay = channel.request_replay && typeof channel.request_replay === "object"
       ? channel.request_replay
       : {};
-    for (const action of Array.isArray(replayActions) ? replayActions : []) {
+    const visibleReplayActions = (Array.isArray(replayActions) ? replayActions : []).filter(
+      action => !["probe_vv_aux", "cancel_vv_aux_probe"].includes(String(action?.key || "")),
+    );
+    for (const action of visibleReplayActions) {
       const key = String(action?.key || "");
       if (!key) continue;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "account-control-action";
       button.textContent = String(action?.label || key);
-      const isVvAuxProbe = key === "probe_vv_aux";
-      const isVvAuxCancel = key === "cancel_vv_aux_probe";
-      const actionReady = isVvAuxCancel
-        ? channel.vv_aux_probe_cancel_ready === true
-        : isVvAuxProbe
-          ? channel.vv_aux_probe_ready === true
-          : replay.ready === true
-            && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
+      const actionReady = replay.ready === true
+        && (key !== "replace_next_light" || replay.replace_next_light_ready === true);
       const sequence = Number(replay.source_sequence);
       const sequenceText = Number.isInteger(sequence)
         ? `0x${sequence.toString(16).padStart(8, "0")}`
         : "未知";
       const blockedReason = actionReady
         ? ""
-        : accountControlReason(
-            isVvAuxCancel
-              ? "gcloud_vv_aux_probe_not_running"
-              : isVvAuxProbe
-                ? (channel.vv_aux_probe_reason || "gcloud_vv_aux_probe_unavailable")
-                : replay.next_light_continuous === true
-              ? "continuous_light_resource_replacement_active"
-              : replay.next_light_armed === true
-              ? "next_light_replacement_armed"
-              : replay.reason
-          );
+        : accountControlReason(replay.next_light_continuous === true
+          ? "continuous_light_resource_replacement_active"
+          : replay.next_light_armed === true
+            ? "next_light_replacement_armed"
+            : replay.reason);
       button.title = [
         String(action?.description || ""),
-        isVvAuxProbe
-          ? "固定当前 vv CRC/长度 · 起点和终点均为十六进制（0x 可省略） · 默认 0x0680→0x0600 · 每 2 秒一次 · 命中 005f 后立即停止 · 探测流保留到手动清理重启"
-          : isVvAuxCancel
-            ? "只停止当前遍历，不重启连接，不清理记录"
-            : `最近请求序号=${sequenceText}`,
-        !isVvAuxProbe && !isVvAuxCancel && Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
+        `最近请求序号=${sequenceText}`,
+        Number(replay.plaintext_bytes) >= 0 ? `明文=${Number(replay.plaintext_bytes)}B` : "",
         replay.next_light_continuous === true
           ? `资源持续替换=${String(replay.active_profile || "已开启")}`
           : replay.next_light_armed === true
@@ -23231,81 +23256,16 @@ function accountControlChannelNode(
         blockedReason,
       ].filter(Boolean).join(" · ");
       const busyKey = `${identity}|${channelKey}`;
-      const cancelBusyKey = `${busyKey}|cancel`;
       const busy = state.accountControl.busy.has(busyKey);
-      button.disabled = !actionReady || (isVvAuxCancel
-        ? state.accountControl.busy.has(cancelBusyKey)
-        : busy);
-      if (isVvAuxProbe) {
-        const rangeStore = state.accountControl.vvAuxRanges
-          || (state.accountControl.vvAuxRanges = new Map());
-        const rangeKey = `${identity}|${channelKey}`;
-        const saved = rangeStore.get(rangeKey) || {
-          start: String(action?.default_start_aux || "0x0680"),
-          end: String(action?.default_end_aux || "0x0600"),
-        };
-        const group = document.createElement("span");
-        group.className = "account-control-range-action";
-        const startField = document.createElement("label");
-        const endField = document.createElement("label");
-        startField.className = "account-control-range-field";
-        endField.className = "account-control-range-field";
-        const startLabel = document.createElement("span");
-        const endLabel = document.createElement("span");
-        startLabel.textContent = "起点";
-        endLabel.textContent = "终点";
-        const startInput = document.createElement("input");
-        const endInput = document.createElement("input");
-        const configureInput = (input, label, value) => {
-          input.type = "text";
-          input.inputMode = "text";
-          input.pattern = "(?:0[xX])?[0-9a-fA-F]{1,8}";
-          input.setAttribute("aria-label", label);
-          input.title = `${label}：十六进制，0x 可省略`;
-          input.placeholder = "例如 0680";
-          input.value = value;
-          input.disabled = busy;
-        };
-        configureInput(startInput, "aux 起点", saved.start);
-        configureInput(endInput, "aux 终点", saved.end);
-        const syncRange = () => {
-          rangeStore.set(rangeKey, {start: startInput.value, end: endInput.value});
-          button.disabled = !actionReady || busy
-            || !startInput.checkValidity() || !endInput.checkValidity();
-        };
-        startInput.addEventListener("input", syncRange);
-        endInput.addEventListener("input", syncRange);
-        button.addEventListener("click", () => submitAccountControl(
-          identity,
-          channelKey,
-          "",
-          channel,
-          key,
-          {start_aux: startInput.value, end_aux: endInput.value},
-        ));
-        startField.append(startLabel, startInput);
-        endField.append(endLabel, endInput);
-        group.append(startField, endField, button);
-        actions.appendChild(group);
-      } else {
-        button.addEventListener("click", () => (
-          submitAccountControl(identity, channelKey, "", channel, key)
-        ));
-        actions.appendChild(button);
-      }
+      button.disabled = !actionReady || busy;
+      button.addEventListener("click", () => (
+        submitAccountControl(identity, channelKey, "", channel, key)
+      ));
+      actions.appendChild(button);
     }
   }
   row.append(stateNode, actions);
   return row;
-}
-
-function accountControlRangeEditing() {
-  const active = document.activeElement;
-  return Boolean(
-    active
-    && typeof active.matches === "function"
-    && active.matches("#accountControlDialog .account-control-range-field input"),
-  );
 }
 
 function renderAccountControlPanel(snapshot) {
@@ -23395,12 +23355,7 @@ async function refreshAccountControlPanel({ quiet = false } = {}) {
     const snapshot = await apiJson("/api/control/v1/accounts");
     if (!state.accountControl.open || state.accountControl.generation !== generation) return;
     state.accountControl.snapshot = snapshot;
-    // Polling must not replace a focused range input. Replacing the node every
-    // two seconds drops focus (and mobile IME composition) for every viewer.
-    // Keep the newest server snapshot, then render it on the first poll after
-    // this browser leaves the input. Draft ranges already live in the local
-    // vvAuxRanges map, so different viewers never overwrite one another.
-    if (!accountControlRangeEditing()) renderAccountControlPanel(snapshot);
+    renderAccountControlPanel(snapshot);
     if (!quiet) setAccountControlMessage(`已读取 ${Array.isArray(snapshot?.accounts) ? snapshot.accounts.length : 0} 个账号`);
   } catch (error) {
     if (!quiet && state.accountControl.generation === generation) {
@@ -23414,12 +23369,11 @@ async function refreshAccountControlPanel({ quiet = false } = {}) {
 }
 
 async function waitForAccountControlResult(
-  channel, identity, requestId, maxAttempts = 48, onProgress = null,
+  channel, identity, requestId, maxAttempts = 48,
 ) {
   const params = new URLSearchParams({ channel, identity, request_id: requestId });
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
     const result = await apiJson(`/api/control/v1/status?${params.toString()}`);
-    if (typeof onProgress === "function") onProgress(result);
     if (["delivered", "cancelled", "failed", "unknown"].includes(String(result?.status || ""))) return result;
     await new Promise(resolve => window.setTimeout(resolve, 250));
   }
@@ -23544,24 +23498,22 @@ async function revealGcloudManualConstructorReceipt(
 }
 
 async function submitAccountControl(
-  identity, channel, profile, channelState, operation = "", operationOptions = {},
+  identity, channel, profile, channelState, operation = "",
 ) {
-  const isVvAuxCancel = channel === "gcloud" && operation === "cancel_vv_aux_probe";
-  const busyKey = isVvAuxCancel
-    ? `${identity}|${channel}|cancel`
-    : `${identity}|${channel}`;
+  const retiredGcloudVvAction = channel === "gcloud" && (
+    String(profile || "").toLowerCase() === "vv"
+    || ["probe_vv_aux", "cancel_vv_aux_probe"].includes(String(operation || ""))
+  );
+  if (retiredGcloudVvAction) return;
+  const busyKey = `${identity}|${channel}`;
   if (state.accountControl.busy.has(busyKey)) return;
   state.accountControl.busy.add(busyKey);
   renderAccountControlPanel(state.accountControl.snapshot || {});
   const actionLabel = operation === "replace_next_light"
     ? "替换下个轻量上报"
-    : operation === "probe_vv_aux"
-      ? "vv aux 遍历"
-      : operation === "cancel_vv_aux_probe"
-        ? "停止遍历"
-        : operation === "construct_0035"
-          ? `${profile} 0035`
-          : profile;
+    : operation === "construct_0035"
+      ? `${profile} 0035`
+      : profile;
   setAccountControlMessage(`正在为 ${identity} 执行 ${channel === "cs2" ? "CS2" : "GCloud"} ${actionLabel}`);
   try {
     let result = await apiPostJson("/api/control/v1/commands", {
@@ -23572,38 +23524,19 @@ async function submitAccountControl(
       target_token: String(channelState?.target_token || ""),
       target_flow_id: String(channelState?.flow_id || ""),
       target_account: String(channelState?.account || ""),
-      start_aux: operationOptions?.start_aux,
-      end_aux: operationOptions?.end_aux,
     });
-    const isVvAuxProbe = channel === "gcloud" && operation === "probe_vv_aux";
     if (String(result?.status || "") === "queued" && result?.request_id) {
-      const showProbeProgress = isVvAuxProbe ? progress => {
-        const index = Number(progress?.candidate_index || 0);
-        const total = Number(progress?.candidate_total || 0);
-        const aux = String(progress?.candidate_aux || "");
-        const count = index > 0 && total > 0 ? ` ${index}/${total}` : "";
-        setAccountControlMessage(
-          `${identity} · GCloud ${actionLabel}${count}${aux ? ` · aux=${aux}` : ""}`,
-        );
-      } : null;
       result = await waitForAccountControlResult(
         channel,
         identity,
         String(result.request_id),
-        isVvAuxProbe ? 1600 : 48,
-        showProbeProgress,
       );
     }
     const resultStatus = String(result?.status || "");
-    const ok = (result?.success === true && resultStatus === "delivered")
-      || (resultStatus === "cancelled" && String(result?.reason || "") === "vv_aux_probe_cancelled");
+    const ok = result?.success === true && resultStatus === "delivered";
     const metadataReceipt = ok ? [
       result?.archive_crc32 ? `CRC=${String(result.archive_crc32)}` : "",
       Number(result?.archive_length) > 0 ? `${Number(result.archive_length)}B` : "",
-      result?.matched_aux ? `aux=${String(result.matched_aux)}` : "",
-      Number(result?.observed_archive_length) > 0
-        ? `分片声明=${Number(result.observed_archive_length)}B`
-        : "",
     ].filter(Boolean).join(" · ") : "";
     const isReplay = channel === "gcloud" && operation === "replace_next_light";
     const replayReceipt = ok && isReplay ? " · 已复制最近请求并等待下一条轻量上报" : "";

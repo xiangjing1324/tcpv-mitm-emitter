@@ -37,6 +37,12 @@ const descriptor = {...response, summary:response.summary.replaceAll('0x010a0057
 const descriptorEvidence = gcloudManualConstructorEvidence(descriptor, descriptor.summary);
 assert.equal(descriptorEvidence.text, '构造响应↓ 0x010a0035 · v_ic');
 assert.equal(descriptorEvidence.reportCode, '0x010a0035');
+for (const report of ['0x010a0057', '0x010a0035']) {
+  const staleVv = {...response, summary:response.summary
+    .replace('gcloud_v_ic', 'gcloud_vv')
+    .replaceAll('0x010a0057', report)};
+  assert.equal(gcloudManualConstructorEvidence(staleVv, staleVv.summary), null);
+}
 assert.equal(gcloudManualConstructorEvidence({dir:0, summary:'report=0x010a0009'}, 'report=0x010a0009'), null);
 assert.equal(gcloudManualConstructorEvidence({...response, dir:0, analysis:{transport:{direction:'outbound'}}}, response.summary), null);
 assert.equal(gcloudManualConstructorEvidence({...response, summary:response.summary.replace('0x010a0057','0x010a0009')}, response.summary.replace('0x010a0057','0x010a0009')), null);
@@ -71,7 +77,7 @@ const window = {setTimeout(resolve) { resolve(); }};
 async function loadFlows() { calls.load += 1; state.flows=[{account:'target'}]; }
 async function selectFlow(flowId) {
   calls.select += 1; state.flowId=flowId;
-  state.events=[{id:'response-57', dir:1, summary:'constructor_role=manual_injection constructor_profile=gcloud_vv constructor_report=0x010a0057 constructor_request=abcdef123456 backend_roundtrip_verified=1'}];
+  state.events=[{id:'response-57', dir:1, summary:'constructor_role=manual_injection constructor_profile=gcloud_v_ic constructor_report=0x010a0057 constructor_request=abcdef123456 backend_roundtrip_verified=1'}];
 }
 async function syncLatestEvents() {}
 function getEventId(event) { return event.id; }
