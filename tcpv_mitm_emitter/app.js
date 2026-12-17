@@ -8262,16 +8262,21 @@ function syncEventModificationIndicator(wrap, summaryNode, ev, summaryText = "")
   if (!evidence) {
     wrap.classList.remove("event-modified");
     wrap.classList.remove("event-unchanged");
+    wrap.classList.remove("event-held");
     delete wrap.dataset.modified;
+    delete wrap.dataset.deliveryState;
     delete wrap.dataset.modificationEvidence;
     if (badge) badge.remove();
     return;
   }
 
   const isModified = evidence.state === "modified";
+  const isHeld = evidence.state === "held";
   wrap.classList.toggle("event-modified", isModified);
-  wrap.classList.toggle("event-unchanged", !isModified);
+  wrap.classList.toggle("event-unchanged", !isModified && !isHeld);
+  wrap.classList.toggle("event-held", isHeld);
   wrap.dataset.modified = isModified ? "1" : "0";
+  wrap.dataset.deliveryState = isHeld ? "held" : (isModified ? "modified" : "unchanged");
   wrap.dataset.modificationEvidence = evidence.reasons.join(" | ");
   if (!badge) {
     badge = document.createElement("span");
@@ -8285,11 +8290,16 @@ function syncEventModificationIndicator(wrap, summaryNode, ev, summaryText = "")
   }
   badge.className = `summary-modification-badge summary-modification-${evidence.state}`;
   const specialized = packetUsesSpecializedView(ev, summaryText);
-  badge.textContent = isModified
-    ? `已修改${specialized && evidence.diff && evidence.diff.short ? ` · ${evidence.diff.short}` : ""}`
-    : "未修改";
+  badge.textContent = isHeld
+    ? "已滞空"
+    : isModified
+      ? `已修改${specialized && evidence.diff && evidence.diff.short ? ` · ${evidence.diff.short}` : ""}`
+      : "未修改";
   const frame = `包 #${ev?.seq ?? "-"}`;
-  badge.title = `${isModified ? "该时间帧有真实修改证据" : "生产端明确未修改"} · ${frame}`
+  const stateTitle = isHeld
+    ? "源字节未改写，但原响应已滞空且未向客户端下发"
+    : isModified ? "该时间帧有真实修改证据" : "生产端明确未修改";
+  badge.title = `${stateTitle} · ${frame}`
     + (specialized && evidence.diff && evidence.diff.detail ? ` · ${evidence.diff.detail}` : "")
     + (specialized ? ` · ${evidence.reasons.join(" · ")}` : "");
   badge.setAttribute("aria-label", badge.title);
@@ -19081,6 +19091,33 @@ function cs2IsModificationRow(ev, summaryText) {
   return isCSChannel2Event(ev) || (!ev?.analysis?.schema && /(?:^|\s)protocol=cschannel2(?=\s|$)/i.test(summary));
 }
 
+function cs2FailClosedHoldEvidence(ev, summaryText = "") {
+  const summary = String(summaryText || ev?.summary || "");
+  const relay = isCSChannel2Event(ev) ? ev.analysis?.port_relay : null;
+  const deliveryMode = String(relay?.delivery_mode
+    || /(?:^|\s)relay_delivery_mode=([^\s]+)/.exec(summary)?.[1] || "");
+  const role = String(relay?.role
+    || /(?:^|\s)relay_role=([^\s]+)/.exec(summary)?.[1] || "");
+  const route = String(relay?.route
+    || /(?:^|\s)relay_route=([^\s]+)/.exec(summary)?.[1] || "");
+  const structuredForwarded = relay && typeof relay.source_forwarded_to_client === "boolean"
+    ? relay.source_forwarded_to_client : null;
+  const compactBoundary = /(?:^|\s)relay_delivery_mode=fail_closed_hold(?=\s|$)/.test(summary)
+    && /(?:^|\s)relay_role=source_stall(?=\s|$)/.test(summary)
+    && /(?:^|\s)relay_route=8092-local(?=\s|$)/.test(summary);
+  if (deliveryMode !== "fail_closed_hold"
+      || role !== "source_stall"
+      || route !== "8092-local"
+      || structuredForwarded === true
+      || (relay && structuredForwarded !== false && !compactBoundary)) return null;
+  return {
+    state: "held",
+    modified: false,
+    reasons: ["源字节未改写，但原响应已滞空且未向客户端下发"],
+    diff: { short: "", detail: "" },
+  };
+}
+
 function cs2SummaryDisplaySource(ev) {
   if (!cs2IsModificationRow(ev)) return null;
   const analysis = isCSChannel2Event(ev) ? ev.analysis : null;
@@ -19107,6 +19144,8 @@ function cs2SummaryDisplaySource(ev) {
 }
 
 function cs2ModificationEvidence(ev, summaryText) {
+  const held = cs2FailClosedHoldEvidence(ev, summaryText);
+  if (held) return held;
   const mutation = ev?.analysis?.mutation || {};
   const detailed = isCSChannel2Event(ev);
   const changed = mutation.modified === true || mutation.wire_mutated === true
@@ -19132,12 +19171,18 @@ function cs2RelayEvidence(ev, summaryText) {
   const role = String(detail?.role
     || /(?:^|\s)relay_role=([^\s]+)/.exec(summary)?.[1] || "source_handoff");
   const status = String(detail?.status || /(?:^|\s)relay_status=([^\s]+)/.exec(summary)?.[1] || "unknown");
+  const deliveryMode = String(detail?.delivery_mode
+    || /(?:^|\s)relay_delivery_mode=([^\s]+)/.exec(summary)?.[1] || "relay");
   const confirmed = detail?.confirmed_delivery === true
     || /(?:^|\s)relay_confirmed=1(?=\s|$)/.test(summary);
   const sourceForwardedKey = detail?.direction === "client_to_server"
     ? "source_forwarded_to_server" : "source_forwarded_to_client";
+  const compactFailClosedHold = /(?:^|\s)relay_role=source_stall(?=\s|$)/.test(summary)
+    && /(?:^|\s)relay_route=8092-local(?=\s|$)/.test(summary)
+    && /(?:^|\s)relay_delivery_mode=fail_closed_hold(?=\s|$)/.test(summary);
   const sourceForwarded = detail && typeof detail[sourceForwardedKey] === "boolean"
-    ? detail[sourceForwardedKey] : !confirmed && status !== "claimed_timeout_drop_source";
+    ? detail[sourceForwardedKey]
+    : compactFailClosedHold ? false : !confirmed && status !== "claimed_timeout_drop_source";
   const frameLength = Number(detail?.source_frame_length
     || /(?:^|\s)relay_frame_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
   const targetFrameLength = Number(detail?.target_frame_length
@@ -19149,7 +19194,7 @@ function cs2RelayEvidence(ev, summaryText) {
   const targetReceived = detail?.target_received === true || role === "target_receive";
   const failClosedHold = role === "source_stall"
     && route === "8092-local"
-    && status.startsWith("fail_closed_hold")
+    && deliveryMode === "fail_closed_hold"
     && sourceForwarded === false;
   const deliverySucceeded = confirmed
     && ["delivered", "delivered_after_claim"].includes(status);
@@ -19173,8 +19218,11 @@ function cs2RelayEvidence(ev, summaryText) {
       || /(?:^|\s)relay_report=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || ""),
     eventId: String(detail?.event_id
       || /(?:^|\s)relay_event=([^\s]+)/.exec(summary)?.[1] || ""),
-    deliveryMode: String(detail?.delivery_mode
-      || /(?:^|\s)relay_delivery_mode=([^\s]+)/.exec(summary)?.[1] || "relay"),
+    deliveryMode,
+    cs2FollowupKind: String(detail?.cs2_followup_kind
+      || /(?:^|\s)cs2_followup=([^\s]+)/.exec(summary)?.[1] || ""),
+    cs2FollowupReason: String(detail?.cs2_followup_reason
+      || /(?:^|\s)cs2_followup_status=([^\s]+)/.exec(summary)?.[1] || ""),
     gcloudFollowupProfile: String(detail?.gcloud_followup_profile
       || /(?:^|\s)gcloud_followup=([^\s]+)/.exec(summary)?.[1] || ""),
     gcloudFollowupReason: String(detail?.gcloud_followup_reason
@@ -19291,6 +19339,14 @@ function syncGcloudRequestReplayBadge(summaryNode, ev, summaryText) {
   }
 }
 
+function cs2VvFollowupText(relay) {
+  if (relay?.cs2FollowupKind !== "vv_0022_three_templates") return "";
+  if (relay.cs2FollowupReason === "cs2_vv_reply_three_templates_injected") {
+    return "43B→276B→55B 已发送";
+  }
+  return `三模板发送失败（${relay.cs2FollowupReason || "未知原因"}）`;
+}
+
 function ensureCS2RelayStyles() {
   if (document.getElementById && document.getElementById("tcpv-cs2-relay-styles")) return;
   const style = document.createElement("style");
@@ -19336,7 +19392,8 @@ function appendCS2RelayStatus(panel, relay) {
   const gcloudFollowup = relay.gcloudFollowupProfile
     ? ` · Core 8091 GCloud追加 ${relay.gcloudFollowupProfile}（${relay.gcloudFollowupReason || "pending"}）`
     : "";
-  relayMeta.textContent = `${relay.route.replace("->", " → ")}${lengthText}${relay.reportCode ? ` · ${relay.reportCode}` : ""} · event ${relay.eventId || "-"} · ${routeState} · ${byteState}${cryptoState}${gcloudFollowup}`;
+  const vvFollowup = cs2VvFollowupText(relay);
+  relayMeta.textContent = `${relay.route.replace("->", " → ")}${lengthText}${relay.reportCode ? ` · ${relay.reportCode}` : ""} · event ${relay.eventId || "-"} · ${routeState} · ${byteState}${cryptoState}${gcloudFollowup}${vvFollowup ? ` · ${vvFollowup}` : ""}`;
   relayStatus.appendChild(relayTitle);
   relayStatus.appendChild(relayMeta);
   const head = panel.querySelector(".child-compare-head");

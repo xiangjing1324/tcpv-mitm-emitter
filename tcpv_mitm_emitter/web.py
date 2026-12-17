@@ -608,6 +608,20 @@ INDEX_HTML = """
       );
     }
 
+    details.event-held {
+      border-bottom-color: color-mix(in srgb, var(--resp) 52%, var(--line));
+    }
+
+    details.event-held > summary {
+      background-image: linear-gradient(
+        90deg,
+        color-mix(in srgb, var(--resp) 14%, transparent) 0%,
+        color-mix(in srgb, var(--resp) 5%, transparent) 28%,
+        transparent 56%
+      );
+      box-shadow: inset 0 1px 0 color-mix(in srgb, var(--resp) 24%, transparent);
+    }
+
     .summary-modification-badge {
       flex: 0 0 auto;
       display: inline-flex;
@@ -645,6 +659,19 @@ INDEX_HTML = """
     .summary-modification-unchanged::before {
       background: var(--muted);
       box-shadow: none;
+    }
+
+    .summary-modification-held {
+      border-color: color-mix(in srgb, var(--resp) 72%, var(--line));
+      background: color-mix(in srgb, var(--resp) 16%, var(--panel));
+      color: color-mix(in srgb, var(--resp) 82%, var(--text));
+      font-weight: 900;
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--resp) 14%, transparent);
+    }
+
+    .summary-modification-held::before {
+      background: var(--resp);
+      box-shadow: 0 0 0 2px color-mix(in srgb, var(--resp) 22%, transparent);
     }
 
     .summary-fixed { flex: 0 0 auto; }
