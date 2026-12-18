@@ -168,6 +168,46 @@ for (const profile of ['v_tl', 'i_j', 'v_ic']) {
   assert.equal(nonVvDelivered.gcloudFollowupProfile, profile);
   assert.equal(cs2RelayVisualConfirmed(nonVvDelivered), true);
 }
+
+const coreQueued = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=fail_closed_hold relay_delivery_mode=fail_closed_hold gcloud_followup=i_j gcloud_followup_status=gcloud_8092_followup_owned_by_core gcloud_core_8091_status=gcloud_core_8091_trigger_queued',
+});
+assert.equal(coreQueued.gcloudCoreFollowupReason, 'gcloud_core_8091_trigger_queued');
+assert.equal(coreQueued.gcloudCoreFollowupAccepted, true);
+assert.equal(cs2RelayLabel(coreQueued), '原响应已滞空 · Core 8091 GCloud 已触发 i_j');
+assert.equal(cs2RelayVisualConfirmed(coreQueued), true);
+
+const structuredCoreQueued = cs2RelayEvidence({
+  summary: 'protocol=cschannel2',
+  analysis: {schema: 'tcpv.cschannel2.analysis.v1', port_relay: {
+    role: 'source_stall', route: '8092-local', status: 'fail_closed_hold',
+    delivery_mode: 'fail_closed_hold', source_forwarded_to_client: false,
+    gcloud_followup_profile: 'i_j', gcloud_followup_reason: 'delivered',
+    gcloud_core_8091_followup_reason: 'gcloud_core_8091_trigger_queued',
+    gcloud_core_8091_followup_accepted: true,
+  }},
+});
+assert.equal(cs2RelayLabel(structuredCoreQueued), '原响应已滞空 · Core 8091 GCloud 已触发 i_j');
+
+const coreRejected = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=fail_closed_hold relay_delivery_mode=fail_closed_hold gcloud_followup=i_j gcloud_followup_status=gcloud_8092_followup_owned_by_core gcloud_core_8091_status=gcloud_core_8091_target_offline',
+});
+assert.equal(coreRejected.gcloudCoreFollowupAccepted, false);
+assert.equal(cs2RelayLabel(coreRejected), '原响应已滞空 · Core 8091 GCloud 未受理');
+assert.equal(cs2RelayVisualConfirmed(coreRejected), false);
+
+const coreRejectedWithLegacyDelivered = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=fail_closed_hold relay_delivery_mode=fail_closed_hold gcloud_followup=v_tl gcloud_followup_status=delivered gcloud_core_8091_status=gcloud_core_8091_target_offline',
+});
+assert.equal(coreRejectedWithLegacyDelivered.gcloudCoreFollowupAccepted, false);
+assert.equal(cs2RelayLabel(coreRejectedWithLegacyDelivered), '原响应已滞空 · Core 8091 GCloud 未受理');
+assert.equal(cs2RelayVisualConfirmed(coreRejectedWithLegacyDelivered), false);
+
+const coreDelivered = cs2RelayEvidence({
+  summary: 'protocol=cschannel2 relay_role=source_stall relay_route=8092-local relay_status=fail_closed_hold relay_delivery_mode=fail_closed_hold gcloud_followup=i_j gcloud_followup_status=gcloud_8092_followup_owned_by_core gcloud_core_8091_status=delivered',
+});
+assert.equal(coreDelivered.gcloudCoreFollowupAccepted, true);
+assert.equal(cs2RelayLabel(coreDelivered), '原响应已滞空 · Core 8091 GCloud 已构造 i_j');
 """
     result = subprocess.run(
         ["node"], input=script, text=True, capture_output=True, timeout=5
@@ -214,6 +254,10 @@ def test_cs2_file_fallback_and_pinned_core_facts_are_visible() -> None:
     assert "completionTicketToken" in app_js
     assert "round ${relay.acquisitionRoundGeneration}" in app_js
     assert "ticket ${relay.completionTicketToken}" in app_js
+    assert "gcloudCoreFollowupReason" in app_js
+    assert "gcloudCoreFollowupAccepted" in app_js
+    assert "Core 8091 GCloud 已触发" in app_js
+    assert "Core 8091 GCloud 未受理" in app_js
 
 
 def load_tests(

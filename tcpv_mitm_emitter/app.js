@@ -19231,6 +19231,10 @@ function cs2RelayEvidence(ev, summaryText) {
     || /(?:^|\s)archive_sha256=([0-9a-f]{12,64})(?=\s|$)/i.exec(summary)?.[1] || "");
   const chunkCount = Number(detail?.chunk_count
     || /(?:^|\s)archive_chunks=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const gcloudCoreFollowupReason = String(detail?.gcloud_core_8091_followup_reason
+    || /(?:^|\s)gcloud_core_8091_status=([^\s]+)/.exec(summary)?.[1] || "");
+  const gcloudCoreFollowupAccepted = detail?.gcloud_core_8091_followup_accepted === true
+    || ["delivered", "gcloud_core_8091_trigger_queued"].includes(gcloudCoreFollowupReason);
   const targetReceived = detail?.target_received === true || role === "target_receive";
   const failClosedHold = role === "source_stall"
     && route === "8092-local"
@@ -19313,6 +19317,8 @@ function cs2RelayEvidence(ev, summaryText) {
       ? String(detail?.gcloud_followup_reason
         || /(?:^|\s)gcloud_followup_status=([^\s]+)/.exec(summary)?.[1] || "")
       : "",
+    gcloudCoreFollowupReason,
+    gcloudCoreFollowupAccepted,
   };
 }
 
@@ -19337,9 +19343,17 @@ function cs2RelayLabel(relay) {
       return "原响应已滞空 · 等待文件验证";
     }
     if (!relay.gcloudFollowupProfile) return "原响应已滞空";
-    return relay.gcloudFollowupReason === "delivered"
-      ? `原响应已滞空 · Core 8091 GCloud 已构造 ${relay.gcloudFollowupProfile}`
-      : "原响应已滞空 · Core 8091 GCloud 构造失败";
+    if (relay.gcloudCoreFollowupReason === "delivered") {
+      return `原响应已滞空 · Core 8091 GCloud 已构造 ${relay.gcloudFollowupProfile}`;
+    }
+    if (relay.gcloudCoreFollowupAccepted) {
+      return `原响应已滞空 · Core 8091 GCloud 已触发 ${relay.gcloudFollowupProfile}`;
+    }
+    if (!relay.gcloudCoreFollowupReason
+        && relay.gcloudFollowupReason === "delivered") {
+      return `原响应已滞空 · Core 8091 GCloud 已构造 ${relay.gcloudFollowupProfile}`;
+    }
+    return "原响应已滞空 · Core 8091 GCloud 未受理";
   }
   if (relay?.confirmed) return "原响应已滞空 · 已转交 8091";
   return "";
@@ -19464,7 +19478,9 @@ function cs2RelayVisualConfirmed(relay) {
   }
   return relay.confirmed === true
     || relay.cs2FollowupReason === "cs2_template_reply_injected"
-    || ["delivered", "delivered_after_claim"].includes(relay.gcloudFollowupReason);
+    || relay.gcloudCoreFollowupAccepted === true
+    || (!relay.gcloudCoreFollowupReason
+      && ["delivered", "delivered_after_claim"].includes(relay.gcloudFollowupReason));
 }
 
 function ensureCS2RelayStyles() {
@@ -19515,7 +19531,7 @@ function appendCS2RelayStatus(panel, relay) {
     ? " · 8092 会话重构已确认"
     : relay.confirmed ? " · 8091 会话重加密已确认" : "";
   const gcloudFollowup = relay.gcloudFollowupProfile
-    ? ` · Core 8091 GCloud追加 ${relay.gcloudFollowupProfile}（${relay.gcloudFollowupReason || "pending"}）`
+    ? ` · Core 8091 GCloud追加 ${relay.gcloudFollowupProfile}（${relay.gcloudCoreFollowupReason || relay.gcloudFollowupReason || "pending"}）`
     : "";
   const vvFollowup = cs2VvFollowupText(relay);
   const acquisition = relay.acquisitionRoute
@@ -20076,7 +20092,7 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
       : relay.confirmed
       ? `8092 原包已交给 8091，并由 8091 会话重加密发送${relay.frameLength ? ` · ${relay.frameLength} B` : ""} · event ${relay.eventId || "-"}`
       : relay.failClosedHold
-      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.acquisitionRoundGeneration ? ` · round ${relay.acquisitionRoundGeneration}` : ""}${relay.completionTicketToken ? ` · ticket ${relay.completionTicketToken}` : ""}${relay.acquisitionRequestId ? ` · request ${relay.acquisitionRequestId}` : ""}${relay.acquisitionTargetToken ? ` · pin token ${relay.acquisitionTargetToken}` : ""}${relay.acquisitionTargetFlowId ? ` · flow ${relay.acquisitionTargetFlowId}` : ""}${relay.acquisitionManifestGeneration ? ` · manifest ${relay.acquisitionManifestGeneration}` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudFollowupReason || "pending"}` : ""}${vvFollowup ? ` · ${vvFollowup}` : ""}`
+      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.acquisitionRoundGeneration ? ` · round ${relay.acquisitionRoundGeneration}` : ""}${relay.completionTicketToken ? ` · ticket ${relay.completionTicketToken}` : ""}${relay.acquisitionRequestId ? ` · request ${relay.acquisitionRequestId}` : ""}${relay.acquisitionTargetToken ? ` · pin token ${relay.acquisitionTargetToken}` : ""}${relay.acquisitionTargetFlowId ? ` · flow ${relay.acquisitionTargetFlowId}` : ""}${relay.acquisitionManifestGeneration ? ` · manifest ${relay.acquisitionManifestGeneration}` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudCoreFollowupReason || relay.gcloudFollowupReason || "pending"}` : ""}${vvFollowup ? ` · ${vvFollowup}` : ""}`
       : relay.sourcePassthrough
       ? `0035 原包已下发客户端 · ${relay.completionProfile || relay.resourceName || "MRPCS"} · ${relay.acquisitionReason || "CS2 文件兜底"}${relay.acquisitionRoundGeneration ? ` · round ${relay.acquisitionRoundGeneration}` : ""}`
       : `${cs2RelayLabel(relay)} · status ${relay.status}`;
