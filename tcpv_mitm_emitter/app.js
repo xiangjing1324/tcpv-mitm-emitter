@@ -22979,7 +22979,7 @@ function installAccountControlPanel() {
       <header class="account-control-head" data-account-control-drag>
         <div>
           <strong>账号控制</strong>
-          <span>按当前在线 CS2 / GCloud 导航</span>
+          <span>按 KeyProxy 账号查看 CS2 / GCloud 状态</span>
         </div>
         <div class="account-control-head-actions">
           <button type="button" data-account-control-refresh>刷新</button>
@@ -22989,7 +22989,7 @@ function installAccountControlPanel() {
       </header>
       <div class="account-control-message" data-account-control-message role="status" aria-live="polite">正在读取账号状态</div>
       <div class="account-control-body">
-        <nav class="account-control-nav" data-account-control-nav aria-label="在线 KeyProxy 账号"></nav>
+        <nav class="account-control-nav" data-account-control-nav aria-label="KeyProxy 账号与通道状态"></nav>
         <div class="account-control-list" data-account-control-list></div>
       </div>
     </div>
@@ -23018,19 +23018,19 @@ function installAccountControlPanel() {
     .account-control-nav{overflow:auto;padding:8px;border-right:1px solid var(--line);display:grid;align-content:start;gap:5px;overscroll-behavior:contain}
     .account-control-nav-button{width:100%;display:grid;gap:3px;padding:8px 9px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text);font:inherit;text-align:left;cursor:pointer}
     .account-control-nav-button:hover{background:var(--chip-bg)}.account-control-nav-button.active{border-color:color-mix(in srgb,var(--accent) 55%,var(--line));background:color-mix(in srgb,var(--chip-bg) 78%,var(--accent))}
-    .account-control-nav-button strong{font-size:12px;overflow-wrap:anywhere}.account-control-nav-button span{color:var(--muted);font-size:10px}
+    .account-control-nav-button strong{font-size:12px;overflow-wrap:anywhere}.account-control-nav-button span{color:var(--muted);font-size:10px;overflow-wrap:anywhere}
     .account-control-list{overflow:auto;padding:12px;overscroll-behavior:contain}
     .account-control-empty{padding:36px 12px;text-align:center;color:var(--muted)}
     .account-control-card{border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--panel) 92%,var(--bg));overflow:hidden}
     .account-control-card-head{display:flex;align-items:baseline;gap:9px;padding:9px 11px;border-bottom:1px solid var(--line)}
     .account-control-card-head strong{font-size:13px}.account-control-card-head span{color:var(--muted);font-size:11px;overflow-wrap:anywhere}
-    .account-control-channel{display:grid;grid-template-columns:110px minmax(0,1fr);gap:10px;padding:10px 11px}.account-control-channel+.account-control-channel{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
-    .account-control-channel-state{display:grid;align-content:start;gap:4px}.account-control-channel-title{display:flex;align-items:center;gap:6px;font-weight:800}.account-control-dot{width:8px;height:8px;border-radius:50%;background:#64748b}.account-control-dot.online{background:#22c55e}.account-control-reason{color:var(--muted);font-size:11px;line-height:1.35}
-    .account-control-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:start}.account-control-action{min-width:68px}.account-control-action:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--chip-bg) 76%,var(--accent))}.account-control-action:disabled{opacity:.42;cursor:not-allowed}
-    .account-control-action-group{display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;padding-top:7px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}.account-control-action-group-label{min-width:100%;color:var(--muted);font-size:10px;font-weight:700}
+    .account-control-channel{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);align-items:start;gap:10px;padding:10px 11px}.account-control-channel+.account-control-channel{border-top:1px solid color-mix(in srgb,var(--line) 70%,transparent)}
+    .account-control-channel-state{min-width:0;display:grid;align-content:start;gap:4px}.account-control-channel-title{display:flex;align-items:center;gap:6px;font-weight:800}.account-control-dot{width:8px;height:8px;border-radius:50%;background:#64748b}.account-control-dot.online{background:#22c55e}.account-control-reason{min-width:0;color:var(--muted);font-size:11px;line-height:1.35;overflow-wrap:anywhere;word-break:break-word}
+    .account-control-actions{min-width:0;display:flex;flex-wrap:wrap;gap:6px;align-items:start}.account-control-action{min-width:68px;max-width:100%;height:auto;min-height:28px;white-space:normal;overflow-wrap:anywhere}.account-control-action:hover:not(:disabled){border-color:var(--accent);background:color-mix(in srgb,var(--chip-bg) 76%,var(--accent))}.account-control-action:disabled{opacity:.42;cursor:not-allowed}
+    .account-control-action-group{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:6px;width:100%;padding-top:7px;border-top:1px solid color-mix(in srgb,var(--line) 65%,transparent)}.account-control-action-group-label{min-width:100%;color:var(--muted);font-size:10px;font-weight:700;overflow-wrap:anywhere}
     .account-control-resize{position:absolute;z-index:4;touch-action:none}.account-control-resize.n,.account-control-resize.s{left:12px;right:12px;height:8px;cursor:ns-resize}.account-control-resize.n{top:-3px}.account-control-resize.s{bottom:-3px}.account-control-resize.e,.account-control-resize.w{top:12px;bottom:12px;width:8px;cursor:ew-resize}.account-control-resize.e{right:-3px}.account-control-resize.w{left:-3px}.account-control-resize.ne,.account-control-resize.se,.account-control-resize.sw,.account-control-resize.nw{width:16px;height:16px}.account-control-resize.ne{right:-3px;top:-3px;cursor:nesw-resize}.account-control-resize.se{right:-3px;bottom:-3px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 44%,color-mix(in srgb,var(--muted) 75%,transparent) 45% 52%,transparent 53% 62%,color-mix(in srgb,var(--muted) 75%,transparent) 63% 70%,transparent 71%)}.account-control-resize.sw{left:-3px;bottom:-3px;cursor:nesw-resize}.account-control-resize.nw{left:-3px;top:-3px;cursor:nwse-resize}
     .account-control-dialog.minimized{width:min(340px,calc(100vw - 16px))!important;height:auto!important;min-width:0;min-height:0}.account-control-dialog.minimized .account-control-message,.account-control-dialog.minimized .account-control-body,.account-control-dialog.minimized .account-control-resize{display:none}.account-control-dialog.minimized .account-control-shell{height:auto}.account-control-dialog.minimized .account-control-head{border-bottom:0}
-    @media(max-width:680px){.account-control-dialog{min-width:0;width:calc(100vw - 16px);height:min(430px,calc(100vh - 16px));max-height:calc(100dvh - 16px)}.account-control-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.account-control-nav{grid-auto-flow:column;grid-auto-columns:minmax(140px,70%);overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.account-control-channel{grid-template-columns:1fr}.account-control-head{align-items:flex-start}.account-control-card-head{display:grid;gap:3px}}
+    @media(max-width:680px){.account-control-dialog{min-width:0;width:calc(100vw - 16px);height:min(430px,calc(100vh - 16px));max-height:calc(100dvh - 16px)}.account-control-body{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}.account-control-nav{grid-auto-flow:column;grid-auto-columns:minmax(140px,70%);overflow-x:auto;border-right:0;border-bottom:1px solid var(--line)}.account-control-channel{grid-template-columns:minmax(0,1fr)}.account-control-actions{width:100%}.account-control-head{align-items:flex-start}.account-control-card-head{display:grid;gap:3px}}
   `;
   document.head.appendChild(style);
 
@@ -23208,6 +23208,9 @@ function accountControlChannelNode(
   const channel = channelState && typeof channelState === "object" ? channelState : {};
   const ready = channel.ready === true;
   const online = channel.online === true;
+  const offlineReason = accountControlReason(
+    channel.reason || (channelKey === "cs2" ? "target_offline" : "gcloud_target_offline"),
+  );
   const row = document.createElement("section");
   row.className = "account-control-channel";
 
@@ -23241,9 +23244,11 @@ function accountControlChannelNode(
     .filter(Boolean);
   const hasMixedConstructionState = ["partial_ready", "construction_unavailable"]
     .includes(String(channel.reason || ""));
-  reason.textContent = hasMixedConstructionState && blockedProfiles.length
+  reason.textContent = !online
+    ? offlineReason
+    : hasMixedConstructionState && blockedProfiles.length
     ? `${enabledProfiles.length ? `可用 ${enabledProfiles.join(" / ")}；` : ""}等待 ${blockedProfiles.join("；")}`
-    : `${online ? "在线 · " : ""}${accountControlReason(channel.reason)}`;
+    : `在线 · ${accountControlReason(channel.reason)}`;
   stateNode.append(title, reason);
 
   const actions = document.createElement("div");
@@ -23259,7 +23264,9 @@ function accountControlChannelNode(
     const profileReady = profileState && typeof profileState === "object"
       ? profileState.ready === true
       : ready;
-    const blockedReason = profileReady ? "" : accountControlReason(profileState?.reason || channel.reason);
+    const blockedReason = !online
+      ? offlineReason
+      : profileReady ? "" : accountControlReason(profileState?.reason || channel.reason);
     const cs2DescriptorCopy = channelKey === "cs2" && ["cp", "ds", "qs"].includes(key);
     button.title = [
       `${String(profile?.resource_name || key)} · ${String(profile?.report_code || "")}`,
@@ -23275,7 +23282,7 @@ function accountControlChannelNode(
       blockedReason,
     ].filter(Boolean).join(" · ");
     const busyKey = `${identity}|${channelKey}`;
-    button.disabled = !profileReady || state.accountControl.busy.has(busyKey);
+    button.disabled = !online || !profileReady || state.accountControl.busy.has(busyKey);
     button.addEventListener("click", () => submitAccountControl(identity, channelKey, key, channel));
     actions.appendChild(button);
   }
@@ -23300,9 +23307,11 @@ function accountControlChannelNode(
         const operation = String(action?.operation || "construct_0035");
         const descriptorState = descriptorStates?.[key] || {};
         const actionReady = descriptorState?.ready === true;
-        const blockedReason = actionReady
-          ? ""
-          : accountControlReason(descriptorState?.reason || "account_context_missing");
+        const blockedReason = !online
+          ? offlineReason
+          : actionReady
+            ? ""
+            : accountControlReason(descriptorState?.reason || "account_context_missing");
         const button = document.createElement("button");
         button.type = "button";
         button.className = "account-control-action";
@@ -23316,7 +23325,8 @@ function accountControlChannelNode(
           "AccountID 只取当前 GCloud 登录上下文",
           blockedReason,
         ].filter(Boolean).join(" · ");
-        button.disabled = !actionReady
+        button.disabled = !online
+          || !actionReady
           || state.accountControl.busy.has(`${identity}|${channelKey}`);
         button.addEventListener("click", () => submitAccountControl(
           identity,
@@ -23348,13 +23358,15 @@ function accountControlChannelNode(
       const sequenceText = Number.isInteger(sequence)
         ? `0x${sequence.toString(16).padStart(8, "0")}`
         : "未知";
-      const blockedReason = actionReady
-        ? ""
-        : accountControlReason(replay.next_light_continuous === true
-          ? "continuous_light_resource_replacement_active"
-          : replay.next_light_armed === true
-            ? "next_light_replacement_armed"
-            : replay.reason);
+      const blockedReason = !online
+        ? offlineReason
+        : actionReady
+          ? ""
+          : accountControlReason(replay.next_light_continuous === true
+            ? "continuous_light_resource_replacement_active"
+            : replay.next_light_armed === true
+              ? "next_light_replacement_armed"
+              : replay.reason);
       button.title = [
         String(action?.description || ""),
         `最近请求序号=${sequenceText}`,
@@ -23368,7 +23380,7 @@ function accountControlChannelNode(
       ].filter(Boolean).join(" · ");
       const busyKey = `${identity}|${channelKey}`;
       const busy = state.accountControl.busy.has(busyKey);
-      button.disabled = !actionReady || busy;
+      button.disabled = !online || !actionReady || busy;
       button.addEventListener("click", () => (
         submitAccountControl(identity, channelKey, "", channel, key)
       ));
@@ -23409,11 +23421,10 @@ function renderAccountControlPanel(snapshot) {
     const name = document.createElement("strong");
     name.textContent = identity;
     const detail = document.createElement("span");
-    const available = [account?.cs2?.online ? "CS2" : "", account?.gcloud?.online ? "GCloud" : ""].filter(Boolean);
-    const connectionCount = Number(account?.keyproxy?.connection_count || 0);
-    detail.textContent = available.length
-      ? available.join(" · ")
-      : `${connectionCount || 1} 个在线连接`;
+    detail.textContent = [
+      `CS2 ${account?.cs2?.online === true ? "在线" : "离线"}`,
+      `GCloud ${account?.gcloud?.online === true ? "在线" : "离线"}`,
+    ].join(" · ");
     button.append(name, detail);
     button.addEventListener("click", () => {
       state.accountControl.selectedIdentity = identity;
@@ -23440,19 +23451,15 @@ function renderAccountControlPanel(snapshot) {
   ].filter(Boolean).join(" · ");
   head.append(name, detail);
   card.appendChild(head);
-  if (account?.cs2?.online === true) {
-    card.appendChild(accountControlChannelNode(identity, "cs2", account.cs2, channels?.cs2?.profiles));
-  }
-  if (account?.gcloud?.online === true) {
-    card.appendChild(accountControlChannelNode(
-      identity,
-      "gcloud",
-      account.gcloud,
-      channels?.gcloud?.profiles,
-      channels?.gcloud?.request_replay_actions,
-      channels?.gcloud?.descriptor_0035_actions,
-    ));
-  }
+  card.appendChild(accountControlChannelNode(identity, "cs2", account?.cs2, channels?.cs2?.profiles));
+  card.appendChild(accountControlChannelNode(
+    identity,
+    "gcloud",
+    account?.gcloud,
+    channels?.gcloud?.profiles,
+    channels?.gcloud?.request_replay_actions,
+    channels?.gcloud?.descriptor_0035_actions,
+  ));
   list.appendChild(card);
 }
 

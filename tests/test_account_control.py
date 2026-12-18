@@ -483,31 +483,170 @@ process.stdout.write(JSON.stringify({summary: hit.summary}));
         self.assertIn('window.addEventListener("pointermove", move)', install)
         self.assertNotIn("api/control/v1", source[:install_start])
         self.assertIn('apiJson("/api/control/v1/accounts")', source)
-        self.assertIn('data-account-control-nav aria-label="在线 KeyProxy 账号"', install)
+        self.assertIn('data-account-control-nav aria-label="KeyProxy 账号与通道状态"', install)
         self.assertIn("state.accountControl.selectedIdentity", source)
 
-    def test_online_state_and_profile_buttons_are_independent(self) -> None:
+    def test_online_state_gates_every_channel_action(self) -> None:
         source = APP_JS.read_text()
         channel_start = source.index("function accountControlChannelNode(")
         channel_end = source.index("function renderAccountControlPanel(")
         channel = source[channel_start:channel_end]
         self.assertIn('online ? "online"', channel)
         self.assertIn('" · 在线"', channel)
+        self.assertIn("? offlineReason", channel)
         self.assertIn("channel.profile_states", channel)
         self.assertIn("profileState.ready === true", channel)
-        self.assertIn("button.disabled = !profileReady", channel)
+        self.assertIn("button.disabled = !online || !profileReady", channel)
+        self.assertIn("button.disabled = !online\n          || !actionReady", channel)
+        self.assertIn("button.disabled = !online || !actionReady || busy", channel)
         self.assertIn("channel.request_replay", channel)
         self.assertIn('submitAccountControl(identity, channelKey, "", channel, key)', channel)
 
-    def test_panel_filters_offline_accounts_and_channel_rows(self) -> None:
+    def test_panel_filters_fully_offline_accounts_but_keeps_both_channel_rows(self) -> None:
         source = APP_JS.read_text()
         render_start = source.index("function renderAccountControlPanel(")
         render_end = source.index("async function refreshAccountControlPanel(")
         render = source[render_start:render_end]
         self.assertIn("account?.cs2?.online === true || account?.gcloud?.online === true", render)
-        self.assertIn('if (account?.cs2?.online === true)', render)
-        self.assertIn('if (account?.gcloud?.online === true)', render)
+        self.assertNotIn('if (account?.cs2?.online === true)', render)
+        self.assertNotIn('if (account?.gcloud?.online === true)', render)
+        self.assertIn('`CS2 ${account?.cs2?.online === true ? "在线" : "离线"}`', render)
+        self.assertIn('`GCloud ${account?.gcloud?.online === true ? "在线" : "离线"}`', render)
+        self.assertEqual(render.count("card.appendChild(accountControlChannelNode("), 2)
         self.assertIn("当前没有在线的 CS2 或 GCloud 连接", render)
+
+    def test_channel_layout_wraps_long_reasons_and_actions_on_narrow_screens(self) -> None:
+        source = APP_JS.read_text()
+        install_start = source.index("function installAccountControlPanel()")
+        install_end = source.index("function setAccountControlMessage(")
+        install = source[install_start:install_end]
+        self.assertIn("grid-template-columns:minmax(0,2fr) minmax(0,3fr)", install)
+        self.assertIn(".account-control-channel-state{min-width:0", install)
+        self.assertIn(".account-control-actions{min-width:0", install)
+        self.assertIn(".account-control-reason{min-width:0", install)
+        self.assertIn("overflow-wrap:anywhere;word-break:break-word", install)
+        self.assertIn("grid-template-columns:minmax(0,1fr)", install)
+
+    @unittest.skipUnless(shutil.which("node"), "node is needed for the panel rendering test")
+    def test_online_account_renders_both_channels_and_offline_actions_are_disabled(self) -> None:
+        source = APP_JS.read_text()
+        start = source.index("function accountControlChannelNode(")
+        end = source.index("async function refreshAccountControlPanel(", start)
+        script = r'''
+function makeNode(tag) { return {
+  tag, children: [], dataset: {}, listeners: {}, className: "", textContent: "",
+  disabled: false, title: "",
+  append(...items) { this.children.push(...items); },
+  appendChild(item) { this.children.push(item); return item; },
+  replaceChildren(...items) { this.children = [...items]; },
+  addEventListener(type, callback) { this.listeners[type] = callback; },
+  setAttribute() {},
+}; }
+const list = makeNode("div");
+const nav = makeNode("nav");
+const document = {
+  createElement: makeNode,
+  querySelector(selector) {
+    if (selector === "[data-account-control-list]") return list;
+    if (selector === "[data-account-control-nav]") return nav;
+    return null;
+  },
+};
+const state = {accountControl: {
+  busy: new Set(), selectedIdentity: "", snapshot: null,
+}};
+const accountControlReason = reason => ({
+  ready: "可操作",
+  target_offline: "CS2 离线",
+  gcloud_target_offline: "GCloud 离线",
+}[reason] || String(reason || "状态未知"));
+let submittedRequests = 0;
+const submitAccountControl = () => { submittedRequests += 1; };
+''' + source[start:end] + r'''
+const snapshot = {
+  channels: {
+    cs2: {profiles: [{key: "vv", resource_name: "mrpcs_vv.data"}]},
+    gcloud: {
+      profiles: [{key: "v_tl", resource_name: "mrpcs_i_v_tl.data"}],
+      descriptor_0035_actions: [{key: "v_tl", operation: "construct_0035"}],
+      request_replay_actions: [{key: "replace_next_light", label: "替换下个轻量上报"}],
+    },
+  },
+  accounts: [
+    {identity: "alice",
+      cs2: {online: true, ready: true, reason: "ready", profile_states: {vv: {ready: true}}},
+      gcloud: {online: false, ready: true, reason: "gcloud_target_offline",
+        profile_states: {v_tl: {ready: true}},
+        descriptor_0035_profile_states: {v_tl: {ready: true}},
+        request_replay: {ready: true, replace_next_light_ready: true}},
+    },
+    {identity: "bob",
+      cs2: {online: false, ready: true, reason: "target_offline", profile_states: {vv: {ready: true}}},
+      gcloud: {online: true, ready: true, reason: "ready",
+        profile_states: {v_tl: {ready: true}},
+        descriptor_0035_profile_states: {v_tl: {ready: true}},
+        request_replay: {ready: true, replace_next_light_ready: true}},
+    },
+    {identity: "hidden", cs2: {online: false}, gcloud: {online: false}},
+  ],
+};
+state.accountControl.snapshot = snapshot;
+const buttonsUnder = node => {
+  const buttons = [];
+  const visit = current => {
+    if (current?.tag === "button") buttons.push(current);
+    for (const child of current?.children || []) visit(child);
+  };
+  visit(node);
+  return buttons;
+};
+
+renderAccountControlPanel(snapshot);
+if (submittedRequests !== 0) process.exit(14);
+if (nav.children.length !== 2) process.exit(2);
+if (nav.children[0].children[1].textContent !== "CS2 在线 · GCloud 离线") process.exit(3);
+if (nav.children[1].children[1].textContent !== "CS2 离线 · GCloud 在线") process.exit(4);
+let card = list.children[0];
+if (card.children.length !== 3) process.exit(5);
+let cs2 = card.children[1];
+let gcloud = card.children[2];
+if (cs2.children[0].children[0].children[1].textContent !== "CS2 · 在线") process.exit(6);
+if (gcloud.children[0].children[0].children[1].textContent !== "GCloud · 离线") process.exit(7);
+if (gcloud.children[0].children[1].textContent !== "GCloud 离线") process.exit(8);
+const aliceOfflineButtons = buttonsUnder(gcloud.children[1]);
+if (aliceOfflineButtons.length !== 3 || aliceOfflineButtons.some(button => !button.disabled)) process.exit(9);
+if (buttonsUnder(cs2.children[1]).some(button => button.disabled)) process.exit(10);
+
+state.accountControl.selectedIdentity = "bob";
+renderAccountControlPanel(snapshot);
+if (submittedRequests !== 0) process.exit(15);
+card = list.children[0];
+cs2 = card.children[1];
+gcloud = card.children[2];
+if (cs2.children[0].children[1].textContent !== "CS2 离线") process.exit(11);
+const bobOfflineButtons = buttonsUnder(cs2.children[1]);
+if (bobOfflineButtons.length !== 1 || bobOfflineButtons.some(button => !button.disabled)) process.exit(12);
+if (buttonsUnder(gcloud.children[1]).some(button => button.disabled)) process.exit(13);
+process.stdout.write(JSON.stringify({
+  nav: nav.children.map(button => button.children[1].textContent),
+  rows: card.children.slice(1).map(row => row.children[0].children[0].children[1].textContent),
+  aliceOfflineButtons: aliceOfflineButtons.length,
+  bobOfflineButtons: bobOfflineButtons.length,
+  submittedRequests,
+}));
+'''
+        result = subprocess.run(
+            [shutil.which("node"), "-e", script],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        rendered = json.loads(result.stdout)
+        self.assertEqual(rendered["nav"], ["CS2 在线 · GCloud 离线", "CS2 离线 · GCloud 在线"])
+        self.assertEqual(rendered["rows"], ["CS2 · 离线", "GCloud · 在线"])
+        self.assertEqual(rendered["aliceOfflineButtons"], 3)
+        self.assertEqual(rendered["bobOfflineButtons"], 1)
+        self.assertEqual(rendered["submittedRequests"], 0)
 
     @unittest.skipUnless(shutil.which("node"), "node is needed for the refresh test")
     def test_account_polling_applies_latest_snapshot_without_retired_aux_editor_guard(self) -> None:
