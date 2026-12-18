@@ -8275,7 +8275,8 @@ function syncEventModificationIndicator(wrap, summaryNode, ev, summaryText = "")
   wrap.classList.toggle("event-unchanged", !isModified && !isHeld);
   wrap.classList.toggle("event-held", isHeld);
   wrap.dataset.modified = isModified ? "1" : "0";
-  wrap.dataset.deliveryState = isHeld ? "held" : (isModified ? "modified" : "unchanged");
+  wrap.dataset.deliveryState = evidence.deliveryState
+    || (isHeld ? "held" : (isModified ? "modified" : "unchanged"));
   wrap.dataset.modificationEvidence = evidence.reasons.join(" | ");
   if (!badge) {
     badge = document.createElement("span");
@@ -8289,15 +8290,17 @@ function syncEventModificationIndicator(wrap, summaryNode, ev, summaryText = "")
   }
   badge.className = `summary-modification-badge summary-modification-${evidence.state}`;
   const specialized = packetUsesSpecializedView(ev, summaryText);
-  badge.textContent = isHeld
+  badge.textContent = evidence.label || (isHeld
     ? "已滞空"
     : isModified
       ? `已修改${specialized && evidence.diff && evidence.diff.short ? ` · ${evidence.diff.short}` : ""}`
-      : "未修改";
+      : "未修改");
   const frame = `包 #${ev?.seq ?? "-"}`;
-  const stateTitle = isHeld
-    ? "源字节未改写，但原响应已滞空且未向客户端下发"
-    : isModified ? "该时间帧有真实修改证据" : "生产端明确未修改";
+  const stateTitle = evidence.deliveryState === "passthrough"
+    ? "0035 原包已下发，资源获取改走 CS2 文件兜底"
+    : isHeld
+      ? "源字节未改写，但原响应已滞空且未向客户端下发"
+      : isModified ? "该时间帧有真实修改证据" : "生产端明确未修改";
   badge.title = `${stateTitle} · ${frame}`
     + (specialized && evidence.diff && evidence.diff.detail ? ` · ${evidence.diff.detail}` : "")
     + (specialized ? ` · ${evidence.reasons.join(" · ")}` : "");
@@ -19146,6 +19149,17 @@ function cs2SummaryDisplaySource(ev) {
 function cs2ModificationEvidence(ev, summaryText) {
   const held = cs2FailClosedHoldEvidence(ev, summaryText);
   if (held) return held;
+  const relay = cs2RelayEvidence(ev, summaryText);
+  if (relay?.sourcePassthrough) {
+    return {
+      state: "unchanged",
+      modified: false,
+      deliveryState: "passthrough",
+      label: "原包通过",
+      reasons: ["0035 原包已下发，资源获取改走 CS2 文件兜底"],
+      diff: { short: "", detail: "" },
+    };
+  }
   const mutation = ev?.analysis?.mutation || {};
   const detailed = isCSChannel2Event(ev);
   const changed = mutation.modified === true || mutation.wire_mutated === true
@@ -19167,7 +19181,7 @@ function cs2RelayEvidence(ev, summaryText) {
   const summary = String(summaryText || ev?.summary || "");
   const detail = isCSChannel2Event(ev) ? ev.analysis?.port_relay : null;
   const route = String(detail?.route || /(?:^|\s)relay_route=([^\s]+)/.exec(summary)?.[1] || "");
-  if (route !== "8092->8091" && route !== "8091->8092" && route !== "8092-local") return null;
+  if (!["8092->8091", "8091->8092", "8092-local", "8092-source"].includes(route)) return null;
   const role = String(detail?.role
     || /(?:^|\s)relay_role=([^\s]+)/.exec(summary)?.[1] || "source_handoff");
   const status = String(detail?.status || /(?:^|\s)relay_status=([^\s]+)/.exec(summary)?.[1] || "unknown");
@@ -19177,12 +19191,10 @@ function cs2RelayEvidence(ev, summaryText) {
     || /(?:^|\s)relay_confirmed=1(?=\s|$)/.test(summary);
   const sourceForwardedKey = detail?.direction === "client_to_server"
     ? "source_forwarded_to_server" : "source_forwarded_to_client";
-  const compactFailClosedHold = /(?:^|\s)relay_role=source_stall(?=\s|$)/.test(summary)
-    && /(?:^|\s)relay_route=8092-local(?=\s|$)/.test(summary)
-    && /(?:^|\s)relay_delivery_mode=fail_closed_hold(?=\s|$)/.test(summary);
   const sourceForwarded = detail && typeof detail[sourceForwardedKey] === "boolean"
     ? detail[sourceForwardedKey]
-    : compactFailClosedHold ? false : !confirmed && status !== "claimed_timeout_drop_source";
+    : role === "source_stall" ? false
+    : !confirmed && status !== "claimed_timeout_drop_source";
   const frameLength = Number(detail?.source_frame_length
     || /(?:^|\s)relay_frame_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
   const targetFrameLength = Number(detail?.target_frame_length
@@ -19191,14 +19203,48 @@ function cs2RelayEvidence(ev, summaryText) {
     || /(?:^|\s)relay_plain_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
   const targetPlaintextLength = Number(detail?.target_plaintext_length
     || /(?:^|\s)relay_target_plain_len=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const acquisitionRoute = String(detail?.acquisition_route
+    || /(?:^|\s)acquisition_route=([^\s]+)/.exec(summary)?.[1] || "");
+  const acquisitionReason = String(detail?.acquisition_reason
+    || /(?:^|\s)acquisition_reason=([^\s]+)/.exec(summary)?.[1] || "");
+  const acquisitionRequestId = String(detail?.acquisition_request_id
+    || /(?:^|\s)acquisition_(?:request_id|request)=([^\s]+)/.exec(summary)?.[1] || "");
+  const acquisitionTargetToken = String(detail?.acquisition_target_token
+    || /(?:^|\s)acquisition_(?:target_token|target)=([^\s]+)/.exec(summary)?.[1] || "");
+  const acquisitionTargetFlowId = String(detail?.acquisition_target_flow_id
+    || /(?:^|\s)acquisition_(?:target_flow_id|target_flow|flow)=([^\s]+)/.exec(summary)?.[1] || "");
+  const acquisitionManifestGeneration = Number(detail?.acquisition_manifest_generation
+    || /(?:^|\s)acquisition_(?:manifest_generation|manifest)=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const acquisitionRoundGeneration = Number(detail?.acquisition_round_generation
+    || /(?:^|\s)acquisition_round=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const completionTicketToken = Number(detail?.completion_ticket_token
+    || /(?:^|\s)completion_ticket=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const completionProfile = String(detail?.completion_profile
+    || /(?:^|\s)completion_profile=([^\s]+)/.exec(summary)?.[1] || "");
+  const resourceName = String(detail?.resource_name
+    || /(?:^|\s)resource_name=([^\s]+)/.exec(summary)?.[1] || "");
+  const archiveCrc32 = String(detail?.archive_crc32
+    || /(?:^|\s)archive_crc=(0x[0-9a-f]{8})(?=\s|$)/i.exec(summary)?.[1] || "");
+  const archiveLength = Number(detail?.archive_length
+    || /(?:^|\s)archive_length=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
+  const archiveSha256 = String(detail?.archive_sha256
+    || /(?:^|\s)archive_sha256=([0-9a-f]{12,64})(?=\s|$)/i.exec(summary)?.[1] || "");
+  const chunkCount = Number(detail?.chunk_count
+    || /(?:^|\s)archive_chunks=(\d+)(?=\s|$)/.exec(summary)?.[1] || 0);
   const targetReceived = detail?.target_received === true || role === "target_receive";
   const failClosedHold = role === "source_stall"
     && route === "8092-local"
-    && deliveryMode === "fail_closed_hold"
+    && (deliveryMode === "fail_closed_hold" || deliveryMode === "local_stall"
+      || status.includes("hold"))
     && sourceForwarded === false;
+  const sourcePassthrough = role === "source_passthrough"
+    && route === "8092-source"
+    && deliveryMode === "passthrough"
+    && acquisitionRoute === "cs2_file"
+    && sourceForwarded === true;
   const deliverySucceeded = confirmed
     && ["delivered", "delivered_after_claim"].includes(status);
-  if (!targetReceived && !deliverySucceeded && !failClosedHold) return null;
+  if (!targetReceived && !deliverySucceeded && !failClosedHold && !sourcePassthrough) return null;
   const structuredFollowupLengths = Array.isArray(detail?.cs2_followup_plaintext_lengths)
     ? detail.cs2_followup_plaintext_lengths : [];
   const compactFollowupLengths = String(
@@ -19227,6 +19273,7 @@ function cs2RelayEvidence(ev, summaryText) {
     confirmed,
     targetReceived,
     failClosedHold,
+    sourcePassthrough,
     sourceForwarded,
     frameLength: Number.isSafeInteger(frameLength) && frameLength > 0 ? frameLength : 0,
     targetFrameLength: Number.isSafeInteger(targetFrameLength) && targetFrameLength > 0 ? targetFrameLength : 0,
@@ -19240,6 +19287,23 @@ function cs2RelayEvidence(ev, summaryText) {
     eventId: String(detail?.event_id
       || /(?:^|\s)relay_event=([^\s]+)/.exec(summary)?.[1] || ""),
     deliveryMode,
+    acquisitionRoute,
+    acquisitionReason,
+    acquisitionRequestId,
+    acquisitionTargetToken,
+    acquisitionTargetFlowId,
+    acquisitionManifestGeneration: Number.isSafeInteger(acquisitionManifestGeneration)
+      && acquisitionManifestGeneration > 0 ? acquisitionManifestGeneration : 0,
+    acquisitionRoundGeneration: Number.isSafeInteger(acquisitionRoundGeneration)
+      && acquisitionRoundGeneration > 0 ? acquisitionRoundGeneration : 0,
+    completionTicketToken: Number.isSafeInteger(completionTicketToken)
+      && completionTicketToken > 0 ? completionTicketToken : 0,
+    completionProfile,
+    resourceName,
+    archiveCrc32,
+    archiveLength: Number.isSafeInteger(archiveLength) && archiveLength > 0 ? archiveLength : 0,
+    archiveSha256,
+    chunkCount: Number.isSafeInteger(chunkCount) && chunkCount > 0 ? chunkCount : 0,
     cs2FollowupKind,
     cs2FollowupReason,
     cs2FollowupLengths,
@@ -19253,12 +19317,25 @@ function cs2RelayEvidence(ev, summaryText) {
 }
 
 function cs2RelayLabel(relay) {
+  if (relay?.sourcePassthrough) {
+    return "0035 已原包通过 · CS2 文件兜底已建立";
+  }
   if (relay?.targetReceived) return relay.route === "8091->8092"
     ? relay.sourcePlaintextLength === 43
       ? "8092 已接收 8091 的 43 字节整包副本"
       : "8092 已接收 8091 整包副本"
     : "接收自 8092";
   if (relay?.failClosedHold) {
+    if (relay.acquisitionRoute === "cs2_file") {
+      if (relay.completionTicketToken > 0) {
+        return "原响应已滞空 · 文件验证通过 · 完成回应待发送";
+      }
+      if (String(relay.acquisitionReason || "").includes("mismatch")
+          || String(relay.acquisitionReason || "").startsWith("completion_ticket_failed")) {
+        return "原响应已滞空 · 完成回应未发送";
+      }
+      return "原响应已滞空 · 等待文件验证";
+    }
     if (!relay.gcloudFollowupProfile) return "原响应已滞空";
     return relay.gcloudFollowupReason === "delivered"
       ? `原响应已滞空 · Core 8091 GCloud 已构造 ${relay.gcloudFollowupProfile}`
@@ -19380,6 +19457,7 @@ function cs2VvFollowupText(relay) {
 
 function cs2RelayVisualConfirmed(relay) {
   if (!relay) return false;
+  if (relay.sourcePassthrough) return true;
   if (!relay.failClosedHold) return relay.confirmed === true;
   if (relay.cs2FollowupKind === "vv_0022_three_templates") {
     return relay.cs2FollowupSucceeded === true;
@@ -19412,7 +19490,11 @@ function appendCS2RelayStatus(panel, relay) {
   relayTitle.textContent = cs2RelayLabel(relay);
   const relayMeta = document.createElement("small");
   const routeState = relay.role === "source_stall"
-    ? "8092 原响应滞空 · 未进入 8091"
+    ? relay.reportCode.toLowerCase() === "0x010a0022" || relay.status.includes("0022")
+      ? "0022 全分片已滞空 · 未进入 8091"
+      : "8092 原响应滞空 · 未进入 8091"
+    : relay.sourcePassthrough
+      ? "0035 原包已下发客户端 · 已固定走 CS2 文件兜底"
     : relay.targetReceived
       ? relay.route === "8091->8092"
         ? "接收端 8092 · 已注入目标服务端流"
@@ -19427,7 +19509,8 @@ function appendCS2RelayStatus(panel, relay) {
     ? "仅保留观察记录，原响应未下发"
     : relay.targetReceived && relay.route === "8091->8092"
       ? "复制完整应用包并按 8092 当前会话重构"
-      : relay.role === "source_stall" ? "源字节未改写" : "原包未修改";
+      : relay.role === "source_stall" ? "源字节未改写"
+      : relay.sourcePassthrough ? "源字节未改写" : "原包未修改";
   const cryptoState = relay.targetReceived && relay.route === "8091->8092"
     ? " · 8092 会话重构已确认"
     : relay.confirmed ? " · 8091 会话重加密已确认" : "";
@@ -19435,7 +19518,17 @@ function appendCS2RelayStatus(panel, relay) {
     ? ` · Core 8091 GCloud追加 ${relay.gcloudFollowupProfile}（${relay.gcloudFollowupReason || "pending"}）`
     : "";
   const vvFollowup = cs2VvFollowupText(relay);
-  relayMeta.textContent = `${relay.route.replace("->", " → ")}${lengthText}${relay.reportCode ? ` · ${relay.reportCode}` : ""} · event ${relay.eventId || "-"} · ${routeState} · ${byteState}${cryptoState}${gcloudFollowup}${vvFollowup ? ` · ${vvFollowup}` : ""}`;
+  const acquisition = relay.acquisitionRoute
+    ? ` · ${relay.completionProfile || relay.resourceName || "MRPCS"} · ${relay.acquisitionRoute}${relay.acquisitionReason ? `（${relay.acquisitionReason}）` : ""}${relay.acquisitionRoundGeneration ? ` · round ${relay.acquisitionRoundGeneration}` : ""}${relay.completionTicketToken ? ` · ticket ${relay.completionTicketToken}` : ""}${relay.acquisitionRequestId ? ` · request ${relay.acquisitionRequestId}` : ""}`
+    : "";
+  const acquisitionPin = relay.acquisitionTargetToken || relay.acquisitionTargetFlowId
+    || relay.acquisitionManifestGeneration
+    ? ` · pin${relay.acquisitionTargetToken ? ` token ${relay.acquisitionTargetToken}` : ""}${relay.acquisitionTargetFlowId ? ` · flow ${relay.acquisitionTargetFlowId}` : ""}${relay.acquisitionManifestGeneration ? ` · manifest ${relay.acquisitionManifestGeneration}` : ""}`
+    : "";
+  const archive = relay.archiveCrc32 || relay.archiveLength || relay.chunkCount
+    ? ` · CRC ${relay.archiveCrc32 || "-"}${relay.archiveLength ? ` · ${relay.archiveLength} B` : ""}${relay.chunkCount ? ` · ${relay.chunkCount} 分片` : ""}${relay.archiveSha256 ? ` · SHA ${relay.archiveSha256.slice(0, 12)}` : ""}`
+    : "";
+  relayMeta.textContent = `${relay.route.replace("->", " → ")}${lengthText}${relay.reportCode ? ` · ${relay.reportCode}` : ""} · event ${relay.eventId || "-"} · ${routeState} · ${byteState}${cryptoState}${gcloudFollowup}${vvFollowup ? ` · ${vvFollowup}` : ""}${acquisition}${acquisitionPin}${archive}`;
   relayStatus.appendChild(relayTitle);
   relayStatus.appendChild(relayMeta);
   const head = panel.querySelector(".child-compare-head");
@@ -19983,7 +20076,9 @@ function buildCS2SummaryInsightStrip(ev, summaryText) {
       : relay.confirmed
       ? `8092 原包已交给 8091，并由 8091 会话重加密发送${relay.frameLength ? ` · ${relay.frameLength} B` : ""} · event ${relay.eventId || "-"}`
       : relay.failClosedHold
-      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudFollowupReason || "pending"}` : ""}${vvFollowup ? ` · ${vvFollowup}` : ""}`
+      ? `8092 原响应已拦截，未下发原客户端${relay.frameLength ? ` · ${relay.frameLength} B` : ""}${relay.acquisitionRoundGeneration ? ` · round ${relay.acquisitionRoundGeneration}` : ""}${relay.completionTicketToken ? ` · ticket ${relay.completionTicketToken}` : ""}${relay.acquisitionRequestId ? ` · request ${relay.acquisitionRequestId}` : ""}${relay.acquisitionTargetToken ? ` · pin token ${relay.acquisitionTargetToken}` : ""}${relay.acquisitionTargetFlowId ? ` · flow ${relay.acquisitionTargetFlowId}` : ""}${relay.acquisitionManifestGeneration ? ` · manifest ${relay.acquisitionManifestGeneration}` : ""}${relay.gcloudFollowupProfile ? ` · Core 8091 GCloud ${relay.gcloudFollowupProfile}：${relay.gcloudFollowupReason || "pending"}` : ""}${vvFollowup ? ` · ${vvFollowup}` : ""}`
+      : relay.sourcePassthrough
+      ? `0035 原包已下发客户端 · ${relay.completionProfile || relay.resourceName || "MRPCS"} · ${relay.acquisitionReason || "CS2 文件兜底"}${relay.acquisitionRoundGeneration ? ` · round ${relay.acquisitionRoundGeneration}` : ""}`
       : `${cs2RelayLabel(relay)} · status ${relay.status}`;
     strip.appendChild(relayChip);
   }

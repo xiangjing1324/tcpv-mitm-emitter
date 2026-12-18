@@ -199,6 +199,23 @@ def test_hold_badge_has_prominent_web_style_and_details_keep_delivery_boundary()
     assert 'else if (constructor?.profile === "v_ic") subject = "v_ic"' in app_js
 
 
+def test_cs2_file_fallback_and_pinned_core_facts_are_visible() -> None:
+    app_js = APP_JS.read_text(encoding="utf-8")
+
+    assert "0035 已原包通过 · CS2 文件兜底已建立" in app_js
+    assert "0022 全分片已滞空" in app_js
+    assert 'deliveryState: "passthrough"' in app_js
+    assert 'label: "原包通过"' in app_js
+    assert "acquisitionRequestId" in app_js
+    assert "acquisitionTargetToken" in app_js
+    assert "acquisitionTargetFlowId" in app_js
+    assert "acquisitionManifestGeneration" in app_js
+    assert "archiveSha256" in app_js
+    assert "completionTicketToken" in app_js
+    assert "round ${relay.acquisitionRoundGeneration}" in app_js
+    assert "ticket ${relay.completionTicketToken}" in app_js
+
+
 def load_tests(
     _loader: unittest.TestLoader,
     _tests: unittest.TestSuite,
@@ -209,6 +226,7 @@ def load_tests(
         for test in (
             test_fail_closed_8092_hold_uses_held_badge_instead_of_unchanged,
             test_hold_badge_has_prominent_web_style_and_details_keep_delivery_boundary,
+            test_cs2_file_fallback_and_pinned_core_facts_are_visible,
         )
     )
 
